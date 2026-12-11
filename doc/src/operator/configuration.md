@@ -6,7 +6,7 @@ hoike is configured with a single TOML file, loaded once at startup. The default
 hoike serve --config /path/to/hoike.toml
 ```
 
-Configuration is read from the file only — there is **no** environment-variable layering or `HOIKE_*` override mechanism for config keys. The only two values that may come from the environment are named *by* the config: the HSM PIN (`signing_key.pin_env`) and the directory bind password (`source.bind_password_env`). Each names an environment variable to read; no other key has an environment override. Serving nodes additionally honor one process-level environment variable, `HOIKE_RELOAD_INTERVAL_SECS`, which controls the bundle hot-reload poll interval (see [Environment variables](#environment-variables)).
+Configuration is read from the file only — there is **no** environment-variable layering or `HOIKE_*` override mechanism for config keys. The only three values that may come from the environment are named *by* the config: the HSM PIN (`signing_key.pin_env`), the directory bind password (`source.bind_password_env`), and the SQL mirror DSN (`source.mirror_dsn_env`). Each names an environment variable to read; no other key has an environment override. Serving nodes additionally honor one process-level environment variable, `HOIKE_RELOAD_INTERVAL_SECS`, which controls the bundle hot-reload poll interval (see [Environment variables](#environment-variables)).
 
 Every table below is parsed with `deny_unknown_fields`: an unrecognized or misspelled key is a **hard startup error**, not a silently ignored value. Run `hoike check --config <file>` to validate a file before deploying it.
 
@@ -270,6 +270,8 @@ bind_dn           = "uid=hoike-reader,ou=people,o=pki-iot-ca-CA"
 bind_password_env = "HOIKE_LDAP_PASSWORD"
 tls               = "ldaps"
 ca_cert           = "/etc/hoike/tls/ds-ca.pem"
+feed              = "changelog"
+mirror_backend    = "sqlite"
 ```
 
 | Field | Type | Description |
@@ -280,12 +282,16 @@ ca_cert           = "/etc/hoike/tls/ds-ca.pem"
 | `bind_dn` | string | Bind DN (default `cn=Directory Manager`). |
 | `bind_password` | string | Bind password (prefer `bind_password_env`). |
 | `bind_password_env` | string | Env var containing the bind password. |
-| `cookie_path` | string | Path to checkpoint the sync cookie (default: `state_db`-relative). Population and cookie are checkpointed together. |
+| `cookie_path` | string | Path to the pre-mirror JSON checkpoint, consulted once at first mirror open for migration (default: `state_db`-relative). Ignored after import. |
 | `filter` | string | LDAP filter (default `(objectClass=certificateRecord)`). |
 | `tls` | string | `"ldaps"`, `"starttls"`, or `"none"` (default, for backward compatibility). Use `ldaps` or `starttls` in production; StartTLS upgrades before the bind. |
 | `ca_cert` | string | PEM CA bundle used to validate the directory server's certificate instead of the system roots. |
+| `feed` | string | Change feed: `"changelog"` (default), `"timestamp"`, `"syncrepl"`, or `"fullpoll"`. See [Revocation Sources](revocation-sources.md). |
+| `reconcile_secs` | integer | Full-poll reconciliation bound. Required for `completeness = "authoritative-complete"` on the `timestamp` feed, whose delete visibility depends on it; accepted but unused by the other feeds in this build. |
+| `mirror_backend` | string | `"sqlite"` (default) or `"postgres"` / `"mariadb"` with the matching build feature. |
+| `mirror_dsn_env` | string | Env var **name** holding the SQL DSN; required for non-sqlite backends. The DSN needs an explicit TLS decision — see [Revocation Sources](revocation-sources.md). |
 
-This source uses RFC 4533 Content Synchronization (syncrepl). It enumerates all issued certificates, supplies each certificate's `notAfter` (enabling `archive_cutoff_secs`), and — after a proven complete refresh — enables `authoritative-complete` bundles.
+This source synchronizes the certificate repository into the signer's [issuance mirror](../architecture/issuance-mirror.md) through the configured change feed. It enumerates all issued certificates, supplies each certificate's `notAfter` (enabling `archive_cutoff_secs`), and — after a proven complete refresh — enables `authoritative-complete` bundles.
 
 ### Key rotation
 

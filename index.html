@@ -622,6 +622,23 @@
              data for <code>authoritative-complete</code> bundles.</p>
         </div>
         <div class="feature-card">
+          <h3>SQL Issuance Mirror</h3>
+          <p>The signer's copy of truth for directory-backed CAs lives in a SQL
+             mirror (SQLite by default; PostgreSQL and MariaDB behind build
+             features). Four change feeds keep it current &mdash; retro changelog,
+             modifyTimestamp, syncrepl, or full poll &mdash; with gap detection
+             that falls back to a full reconciliation rather than trusting a
+             hole in the change history.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Serials Query API</h3>
+          <p>Read-only admin routes enumerate the issued-serial population over
+             the mirror &mdash; paginated, with point lookups and a cursor-based
+             change feed &mdash; so proof-set tooling never queries the CA's
+             directory directly. Viewer role, audit-logged, cardinality-bounded
+             metrics.</p>
+        </div>
+        <div class="feature-card">
           <h3>Dual-Algorithm Bundles</h3>
           <p>One bundle carries both ECDSA and ML-DSA responses. Clients select via
              RFC 6960 &sect;4.4.7.1 <code>PreferredSignatureAlgorithms</code>. No flag
@@ -704,7 +721,7 @@
   <section class="stats-callout">
     <div class="container">
       <div class="stats-number">8</div>
-      <p class="stats-label">RFCs and standards. 311 tests. 20 conformance assertions.</p>
+      <p class="stats-label">RFCs and standards. 382 tests. 20 conformance assertions.</p>
       <p class="stats-desc">
         Full OCSP protocol with pre-signed response production, HTTP caching profile,
         nonce handling rules, and AIA discovery. Every protocol claim validated by

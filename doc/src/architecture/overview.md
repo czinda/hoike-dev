@@ -108,7 +108,7 @@ Each tier manages distinct state:
 | Tier | Stateful components | Persistence |
 |------|---------------------|-------------|
 | **Source** (CA) | Certificate database, CRLs, revocation records | Authoritative -- hoike reads but does not modify |
-| **Signer** | Batch position, current epoch, HSM session, signing key | Durable -- epoch must advance monotonically |
+| **Signer** | Issuance mirror (directory-backed CAs), batch position, current epoch, HSM session, signing key | Durable -- epoch must advance monotonically |
 | **Edge** | Loaded working set (mmap'd bundles), epoch marks per CA | Ephemeral -- reconstructible from latest bundle |
 
 ### State flow

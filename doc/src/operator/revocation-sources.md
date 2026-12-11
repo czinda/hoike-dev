@@ -39,9 +39,9 @@ The signed response window is derived from the source, never the other way round
 
 A CRL enumerates revocations; it says nothing about which serials were ever issued. hoike therefore cannot distinguish "issued and good" from "never issued" and marks CRL-derived bundles `completeness = "partial"`. A serial with no entry is answered with the unsigned `unauthorized` error at serve time — never a fabricated `good`. Do not set `authoritative-complete` on a CRL source; the signer refuses it.
 
-## 389 DS syncrepl sources
+## 389 DS sources
 
-The `dogtag-sync` source (build with `--features dogtag-sync`) performs RFC 4533 content synchronization against a Dogtag or Red Hat Certificate System certificate repository in 389 Directory Server. The initial refresh loads the full population; later refreshes send a sync cookie and receive only changes — unless the directory does not support the sync control, in which case the [full-poll fallback](#full-poll-fallback) applies.
+The `dogtag-sync` source (build with `--features dogtag-sync`) synchronizes a Dogtag or Red Hat Certificate System certificate repository in 389 Directory Server. Since the issuance-mirror build, the signer's persistent state for this source is a **SQL mirror** (see [The Issuance Mirror](../architecture/issuance-mirror.md)): one database per CA label under `state_db`, populated by a configurable change feed.
 
 ```toml
 [ca.source]
@@ -53,10 +53,15 @@ bind_password_env = "HOIKE_LDAP_PASSWORD"          # prefer over bind_password
 filter            = "(objectClass=certificateRecord)"
 tls               = "ldaps"                        # see TLS and Mutual TLS
 ca_cert           = "/etc/hoike/tls/ds-ca.pem"
-cookie_path       = "/var/lib/hoike/state/enterprise-ca.sync"
+
+feed              = "changelog"   # changelog | timestamp | syncrepl | fullpoll (default: changelog)
+reconcile_secs    = 86400         # full-poll reconciliation bound (required for
+                                  # authoritative-complete on the timestamp feed)
+mirror_backend    = "sqlite"      # sqlite (default) | postgres | mariadb (build features)
+mirror_dsn_env    = "HOIKE_MIRROR_DSN"  # env var NAME for the DSN; non-sqlite only
 ```
 
-Grant the bind identity **read-only** access to the repository subtree. hoike requests only `cn`, `serialno`, `certStatus`, `revokedOn`, `revReason`, and `notAfter`; it does not need the certificate blobs. `notAfter` supplies each certificate's expiry, which is what makes `archive_cutoff_secs` effective on this source.
+Grant the bind identity **read-only** access to the repository subtree. hoike requests only `cn`, `serialno`, `certStatus`, `revokedOn`, `revReason`, `notAfter`, and (for the changelog and timestamp feeds) the directory's change metadata; it does not need the certificate blobs. `notAfter` supplies each certificate's expiry, which is what makes `archive_cutoff_secs` effective on this source.
 
 ### Status mapping
 
@@ -71,27 +76,54 @@ A missing or unknown status is never treated as `good`.
 
 Dogtag stores `revokedOn` as an LDAP GeneralizedTime (`20261030173328Z`), not epoch seconds. Both forms are accepted; any other format fails the refresh.
 
-### Checkpoints
+### Change feeds
 
-The population and the sync cookie are checkpointed **together**, atomically, in a file whose name is derived from `cookie_path` plus the source identity (endpoint, base, filter, bind identity, transport, CA identity — never the password). On restart the checkpoint restores the population and resumes incremental sync. A cookie that belongs to a different source identity, or a legacy cookie-only file from 0.1.x, is ignored and a full refresh runs. Only the directory's `syncRefreshRequired` result triggers a full refresh otherwise.
+`feed` selects how the mirror is kept current. Every feed applies changes through value-diffing upserts — identical rows are not rewritten and `changed_at` records when a row's values changed at the source, not when the signer last saw it.
+
+| Feed | Steady-state cost | Delete visibility | Notes |
+|------|-------------------|-------------------|-------|
+| `changelog` (default) | Proportional to change rate | Direct | Reads the 389 DS retro changelog (`cn=changelog`). Two-sided gap detection: a trimmed log or a changenumber gap forces a full-poll reconciliation before any incremental state is trusted. Requires the retro changelog plugin; a directory without it (`rc 32`) escalates every sync to a full poll with a warning — set `feed = "timestamp"` or `"fullpoll"` there instead. |
+| `timestamp` | Proportional to change rate | Via reconciliation only | Searches `modifyTimestamp` incrementals. Never deletes. **`authoritative-complete` requires `reconcile_secs`**, and a generation whose delete view is older than that bound downgrades to `partial` loudly (audit event, metric, admin field) instead of silently claiming completeness. |
+| `syncrepl` | Proportional to change rate | Direct | The retained RFC 4533 path for directories that support the Sync Request control. |
+| `fullpoll` | One full directory search per batch | Direct | The fallback and the reconciliation vehicle. This is what 389 DS actually does in practice: it rejects the sync control with `rc 12`, and the source detects that and falls back automatically. |
+
+Any feed failure — protocol error, detected gap, changelog unavailable at migration time — resolves to a full-poll reconciliation for that sync. An interrupted reconciliation self-heals: the source degrades its feed position before clearing the population, so a crash restarts the rebuild instead of resuming deltas over a wiped mirror.
+
+Migrating from an older build (or starting a `changelog` feed with no cursor) costs exactly one full-poll reconciliation, not a re-bootstrap: the directory's current changelog position is read first, the population is reconciled second, and the durable cursor is written only once both succeed. The `rc 12` syncrepl fallback was verified against Dogtag 11.10 with 389-ds-base 2.4.6.
+
+### State and migration
+
+The mirror is the signer's single copy of truth for this source: bundle generation, the serials query API, and the completeness proof all read the same rows. SQLite (the default) stores one file per CA label at `state_db/mirror/<label>.sqlite3` and needs no DSN. PostgreSQL and MariaDB require their build features (`mirror-postgres`, `mirror-mariadb`) and a DSN supplied by **`mirror_dsn_env` — an environment-variable name; DSNs never appear in config files**.
+
+The SQL backends require an explicit TLS decision in the DSN. Cleartext needs an explicit opt-out (`sslmode=disable` / `ssl-mode=DISABLED`) and logs a loud FTP-ITT.1 warning at open; TLS-requesting values fail with a connector-not-implemented error (a rustls connector is a tracked follow-up). There is no silent cleartext default.
+
+| Migration case | What happens |
+|----------------|--------------|
+| Legacy JSON checkpoint (pre-mirror build) | Imports into the mirror on first open — no data loss. A `changelog`-feed CA then runs the one reconciliation described above to close the delete gap and establish the cursor. An interrupted import re-runs on the next open. |
+| Legacy cookie-only file from 0.1.x | Ignored; a full refresh runs. |
+| Changed source identity (endpoint, base, filter, bind identity, transport, CA identity — never the password) | New binding: the mirror is rebuilt from scratch. |
 
 Operational consequences:
 
 - Size the signer's storage and refresh window for a **full** repository load; it will happen after migration and after any source-identity change.
-- Back up and restore the state directory as one unit; the checkpoint and the anti-rollback marks must stay consistent.
+- Back up and restore the state directory as one unit; the mirror and the anti-rollback marks must stay consistent.
 - Run one writer process per state directory — a second process holding the exclusive `.writer.lock` is rejected immediately (see [Anti-Rollback Protection](./anti-rollback.md)) — and one active signer per CA.
 
-### Full-poll fallback
+### `authoritative-complete`
 
-389 Directory Server does not expose the RFC 4533 Sync Request control to external clients: the directory rejects the control with `LDAP rc=12 unavailableCriticalExtension`. When that happens, the dogtag-sync source rebuilds its checkpoint from **one plain search** over the same base and filter, keyed by certificate serial.
+Because directory feeds deliver positive issuance data, a directory-backed CA may set:
 
-| Property | Behaviour under fallback |
-|----------|--------------------------|
-| Completeness | The full issuance view is retained — `authoritative-complete` scopes stay authoritative-complete |
-| Revocation latency | Revocations are reflected within one `batch_interval` |
-| Cost | One full poll per batch instead of incremental sync |
+```toml
+[[ca]]
+label        = "enterprise-ca"
+completeness = "authoritative-complete"
+```
 
-The fallback was verified against Dogtag 11.10 with 389-ds-base 2.4.6. No configuration change is needed — the source detects the rejected control and falls back automatically. Size the directory bind and search load accordingly: with a 3600-second `batch_interval`, every batch performs one full search over the repository subtree.
+With this setting a serial that is absent from the population is provably never issued. A nonce-bearing request for such a serial gets a freshly signed RFC 6960 `certStatus: unknown` response — on the live path directly, or via a forwarding edge — which downstream tooling can treat as "not issued" because the bundle's manifest asserts that the population is complete. Without a nonce the provable answer degrades to the unsigned `unauthorized` error: a pre-signed bundle cannot carry a nonce.
+
+The claim is feed-dependent. `changelog`, `syncrepl`, and `fullpoll` see deletions in the normal course of a sync, so the claim retains its meaning. The `timestamp` feed never sees deletions between reconciliations, so it may assert `authoritative-complete` only with `reconcile_secs` set — and the signer downgrades a generation to `partial`, loudly, when the bound is missed. No feed extension changes the bundle format: a downgraded generation carries the same `partial` value a CRL-sourced bundle does.
+
+The completeness assertion is only made when a refresh **succeeds**; a failed or partial refresh keeps the previous generation and its completeness claim. Set it only when the bind identity's scope, base DN, and filter demonstrably cover every certificate the CA issues.
 
 ### Pruning expired entries (`archive_cutoff_secs`)
 

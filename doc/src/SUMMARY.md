@@ -37,6 +37,7 @@
 
 - [Overview](./architecture/overview.md)
 - [ahu Bundle Format](./architecture/ahu-format.md)
+- [The Issuance Mirror](./architecture/issuance-mirror.md)
 - [Request Path](./architecture/request-path.md)
 - [Response Production](./architecture/response-production.md)
 - [Dual-Algorithm Bundles](./architecture/dual-algorithm.md)

@@ -12,6 +12,17 @@ hoike check --config /etc/hoike/hoike.toml
 
 `hoike check` is read-only; it never creates or changes state. Every change below is visible to it.
 
+## The issuance-mirror build
+
+After the audit remediation, hoike gained the SQL issuance mirror for directory-backed sources ([The Issuance Mirror](../architecture/issuance-mirror.md)). Four things change for a `dogtag-sync` deployment:
+
+- **State moves from JSON checkpoints to a SQLite file** under `state_db/mirror/`. The first start after upgrading imports the legacy checkpoint into the mirror — no data loss — and a `changelog`-feed CA then runs one full-poll reconciliation to close the delete gap and establish its cursor. Expect one full directory load; later syncs are incremental again.
+- **Review your feed choice.** Omitting `feed` now defaults to `changelog`, which requires the 389 DS retro changelog plugin. 389 DS typically does not run it, and a directory without the plugin escalates **every sync to a full poll** with a warning in the log — same cost profile as before, but now loud. Set `feed = "timestamp"` with `reconcile_secs` (recommended — it needs no plugin and bounds delete visibility), or `feed = "fullpoll"` for the explicit old behavior, and silence the warning by choosing deliberately.
+- **`authoritative-complete` on the timestamp feed requires `reconcile_secs`.** The timestamp feed never sees deletions between reconciliations, so the completeness claim now carries a bound: miss it and that generation downgrades to `partial` loudly instead of claiming completeness it cannot prove. `hoike check` rejects the combination without the bound.
+- **Non-sqlite mirror backends demand an explicit TLS decision.** The DSN (`mirror_dsn_env`, never in the config file) must state its TLS posture: cleartext needs an explicit `sslmode=disable` / `ssl-mode=DISABLED` and logs a warning; TLS requests fail with a connector-not-implemented error until the rustls connector lands. SQLite needs no DSN.
+
+Signer/combined nodes also gain the read-only [serials query routes](../security/admin-api.md) — no action needed, but viewer-role tooling can now enumerate the issued-serial population without touching the CA directory.
+
 ## Configuration changes
 
 Every configuration table parses with `deny_unknown_fields`. Unknown keys — typos, stale keys, keys removed in this build — fail at load instead of being silently ignored. See [Configuration Reference](configuration.md).

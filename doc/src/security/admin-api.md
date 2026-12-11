@@ -101,6 +101,38 @@ All paths are relative to `/api/admin`. All require a bearer token except `POST 
 | `GET` | `/state` | viewer | Anti-rollback high-water marks |
 | `POST` | `/query` | viewer | Run an OCSP query against the local responder; body carries serial and issuer hashes |
 | `POST` | `/bundles/extract` | viewer | Return one entry from a bundle by CertID |
+| `GET` | `/serials?ca=&cursor=&limit=` | viewer | Enumerate a CA's issued serials from the issuance mirror (signer/combined nodes only) |
+| `GET` | `/serials/{serial-hex}?ca=` | viewer | Point lookup for one serial, including `excluded` rows |
+| `GET` | `/serials/changes?ca=&since=` | viewer | Cursor-based change feed over the mirror |
+
+### Serials query routes
+
+The three `/serials` routes are the external surface for proof-set tooling:
+they answer from the signer's [issuance mirror](../architecture/issuance-mirror.md),
+so tooling never queries the CA's directory directly. They exist only on
+signer and combined nodes; an edge node answers all three with
+`404 {"detail": "no issuance mirror on this node"}`.
+
+Every query is audit-logged (`event = "serials_query"`) and counted in
+`hoike_serials_query_total{ca,kind}` under the **resolved** CA label —
+unresolved labels count under a fixed `unknown` sentinel, so an
+authenticated client cannot mint unbounded metric series.
+
+| Route | Behaviour |
+|-------|-----------|
+| `/serials?ca=&cursor=&limit=` | Servable rows ordered by serial (hex); keyset pagination — `next_cursor` is the last returned serial, `null` when no page follows. `limit` defaults to 10,000, accepted range 1–50,000. Rows with `status: "excluded"` are filtered out. |
+| `/serials/{serial-hex}?ca=` | One serial's status — `good`, `revoked` (with `revoked_on`, `rev_reason`), or `excluded`. Excluded rows **are** returned here: the diagnostic truth about an INVALID/EXPIRED serial is useful and the caller asked about exactly that serial. Missing serial: `404 {"detail": "serial not found"}`. |
+| `/serials/changes?ca=&since=` | Rows ordered by `(changed_at, serial)`; pages of 10,000. `since` is `<changed_at>:<serial-hex>`; absent means "from the beginning". Errors: `404 {"detail": "unknown CA label"}` for a label not in this node's configuration; `404 {"detail": "CA scope has no issuance mirror"}` for a CRL-backed scope; `400` for malformed hex, cursor, or limit values. |
+
+**Read this before writing a poller:** `next_cursor` means different things
+on different routes. On `/serials` it means "more rows remain" — a `null`
+cursor ends the walk. On `/serials/changes` it is the **resume position** of
+the last returned row; it is `null` only for an empty page. An incremental
+consumer should persist the changes cursor and poll from it; treating a
+`null` changes cursor as "walk complete, stop polling" loses every change
+that lands after the first empty poll. Deleted serials do not appear in
+this feed — a serial that stops appearing in `/serials` is gone from the
+population.
 
 ### Bundle operations
 
