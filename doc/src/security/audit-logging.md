@@ -64,6 +64,21 @@ After the `audit:` target marker comes an optional message, then `key=value` pai
 
 Under systemd, stdout lands in journald; with the shipped units, read it with `journalctl -u hoike-edge` (or `hoike-signer`, `hoike-combined`) and filter on the ` audit: ` marker. In containers, the platform's log collector picks up stdout. hoike does not rotate, sign, or persist audit records itself — durability and tamper protection are provided by journald permissions, the collector, and the SIEM. Document those controls as part of the deployment; evaluators and STIG reviewers will ask for them.
 
+### PKCS#11 events (0.3.1)
+
+Not in the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) adds three
+events from the PKCS#11 provider, all at info:
+
+| `event` | Meaning |
+|---------|---------|
+| `pkcs11_provider_opened` | A PKCS#11 module and token were opened. Carries `module`, `slot`, `token_label`, `signing_mechanisms`, `session_pool_size`. |
+| `pkcs11_key_loaded` | A signing key was located and its on-token self-test signature verified. Carries the token, the key selector, `key_algorithm` and the signature algorithm. |
+| `pkcs11_session_recovered` | A lost session or stale key handle was reopened and the operation retried once. |
+
+`hoike check` emits the first two as well, because its token probe opens the
+provider and loads the key. See
+[Signature Algorithms and Crypto Policy](../operator/crypto-policy.md#pkcs11-keys).
+
 ## Coverage and planned additions
 
 The current catalog covers the integrity-critical paths (what was loaded, what was signed, what was refused). It does not yet record:

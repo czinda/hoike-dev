@@ -129,6 +129,13 @@ See the [Release Notes](./releases/release-notes.md) for what changed and
 [Release Artifacts](./releases/artifacts.md) for which download runs on
 which host.
 
+**0.3.1 is merged and not yet tagged.** It adds RSA, P-384 and P-521 OCSP
+signing on file keys and HSMs, live nonce signing for every algorithm, a
+`[crypto]` policy, and a PKCS#11 token probe in `hoike check`. Until it is
+released, pages mark those features as 0.3.1; the rest of this
+documentation, and every download, is 0.3.0. See
+[Signature Algorithms and Crypto Policy](./operator/crypto-policy.md).
+
 ## What is and is not built
 
 This documentation describes what runs today. The design also describes

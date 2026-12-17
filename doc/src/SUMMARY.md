@@ -21,6 +21,7 @@
 - [Gossip Configuration](./operator/gossip.md)
 - [TLS and Mutual TLS](./operator/tls.md)
 - [Seal Trust Policy](./operator/seal-trust.md)
+- [Signature Algorithms and Crypto Policy](./operator/crypto-policy.md)
 - [Key Rotation](./operator/key-rotation.md)
 - [Web UI](./operator/webui.md)
 - [Air-Gap Deployments](./operator/air-gap.md)

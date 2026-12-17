@@ -202,6 +202,8 @@ pin_env     = "HOIKE_HSM_PIN"
 
 Omit `pin` and `pin_env` to prompt interactively at startup (recommended for production). Exercised against SoftHSM2 and Kryoptic; the Thales Luna, Entrust nShield, Utimaco CryptoServer and FutureX Vectera module paths are documented but **not qualified against the hardware**.
 
+> **0.3.1 (merged to `main`, not yet tagged)** extends PKCS#11 signing from ECDSA P-256 and ML-DSA to P-384, P-521, RSA PKCS#1 v1.5 and RSASSA-PSS, adds `key_id` and a session pool, binds the key's public half with an on-token self-test, and makes `hoike check` and `hoike serve` probe the token before anything is signed. A delegated responder key whose public half is not on the token then needs `responder_cert`. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
+
 ### Which binary can use an HSM
 
 PKCS#11 needs a binary built with the `pkcs11` feature that can also load a shared library at run time. For the 0.3.0 release that means:

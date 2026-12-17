@@ -77,6 +77,17 @@ hoike validates mode-specific constraints at startup. `signer` and `combined` re
 
 ---
 
+## `[crypto]` (0.3.1)
+
+Not in the 0.3.0 release: the 0.3.0 parser rejects an unknown `[crypto]`
+section. In 0.3.1 (merged to `main`, not yet tagged) an optional `[crypto]`
+section restricts which signature algorithms, key sizes and curves a signer
+may use — profiles `compatibility` (default), `enterprise`, `high-assurance`,
+`cnsa-1.0`, `pqc-only` and `cnsa-2.0`, with `minimum_rsa_bits`,
+`allowed_curves` and `allow_sha1_certid` overrides. 0.3.1 also adds `key_id`
+and `session_pool_size` to a PKCS#11 `[ca.signing_key]`. All of it is on
+[Signature Algorithms and Crypto Policy](crypto-policy.md).
+
 ## `[storage]`
 
 Paths and limits for bundle storage and persistent state.
@@ -201,7 +212,7 @@ type = "demo"
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `sig_alg` | string | `"ecdsa-p256"` | Signature algorithm: `"ecdsa-p256"`, `"ml-dsa-44"`, `"ml-dsa-65"`, or `"ml-dsa-87"`. Any other value is a startup error. `nonce_policy = "live"` is not yet supported with ML-DSA. |
+| `sig_alg` | string | `"ecdsa-p256"` | Signature algorithm: `"ecdsa-p256"`, `"ml-dsa-44"`, `"ml-dsa-65"`, or `"ml-dsa-87"`. Any other value is a startup error. `nonce_policy = "live"` is not yet supported with ML-DSA. **0.3.1 (on `main`, not yet tagged)** adds `ecdsa-p384`, `ecdsa-p521`, `rsa-pkcs1-sha256\|384\|512` and `rsa-pss-sha256\|384\|512`, and live signing for every algorithm — see [Signature Algorithms and Crypto Policy](crypto-policy.md). |
 | `responder_cert` | string | — | Path to the delegated OCSP signing certificate (DER or PEM). Embedded in each `BasicOCSPResponse.certs` per RFC 9919 §3.2.2. When set, `ResponderID` uses the cert's SPKI key hash. |
 | `seal_key` | string | — | Path to the CMS bundle-seal signing key (PKCS#8 PEM/DER for file keys). **Paired with `seal_cert`**: the pair is mandatory for production (file or PKCS#11) signing keys and must be cryptographically distinct from the OCSP signing key — a domain-separated separation proof is enforced, so pointing both at the same key via different paths or symlinks is rejected. Demo signing may omit both (a distinct ephemeral pair is generated); configuring exactly one of the two is always an error. See [Seal Trust Policy](seal-trust.md). |
 | `seal_cert` | string | — | Path to the seal signer's certificate (PEM or DER). Required together with `seal_key`. The key/cert pair is proven with a real CMS preflight seal on every load, so a mismatched or expired replacement fails closed before publication. |

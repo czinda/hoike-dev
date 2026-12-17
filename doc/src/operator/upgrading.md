@@ -25,6 +25,8 @@ hoike check --config /etc/hoike/hoike.toml
 
 `hoike check` is read-only; it never creates or changes state. Every change below is visible to it.
 
+> **0.3.1 is merged to `main` and not yet tagged.** It adds signature algorithms and a `[crypto]` policy, and it tightens two checks: a signing key that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key, now fail the signing pass instead of producing unverifiable responses; a PKCS#11 signer is probed at startup and refuses to start if the token cannot serve the configuration. Run `hoike check` with the new build before moving a signer to it. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
+
 ## Order and procedure
 
 **Upgrade edges before signers.** A newer signer may produce a bundle an older edge cannot admit; the reverse does not happen within a format version. Roll one edge at a time, and confirm it answers before moving on:

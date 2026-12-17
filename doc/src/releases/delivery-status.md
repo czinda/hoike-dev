@@ -7,6 +7,12 @@ targets. This page is the short, current version of the project's
 (2026-12-15, updated through the 0.3.0 release): what was delivered, what was
 found afterwards, and what is still open.
 
+**After 0.3.0.** Cryptographic agility (RSA, P-384 and P-521 signing on file
+keys and HSMs, a `[crypto]` policy, a PKCS#11 token probe in `hoike check`) is
+merged to `main` as 0.3.1 and **not yet tagged** — it is in no published
+artifact. See [Release Notes](./release-notes.md) and
+[Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
+
 "Implemented" on this site means the code exists and its tests pass. It never
 means qualified in production, and it is not a certification claim.
 

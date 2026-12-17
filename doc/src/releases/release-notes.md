@@ -10,11 +10,66 @@ Status words on this page describe *implementation*, never production
 qualification or any certification. [Delivery Status](./delivery-status.md)
 separates what is built from what is qualified.
 
-## Unreleased (after 0.3.0)
+## 0.3.1 — merged to `main`, not yet tagged
 
-Fixes found by running the published 0.3.0 artifacts, queued for the release
-after 0.3.0 in [czinda/hoike#6](https://github.com/czinda/hoike/pull/6). None
-changes how the responder answers, and none is in the 0.3.0 artifacts.
+**There is no 0.3.1 release.** The workspace version on `main` is 0.3.1 and
+its changelog section is dated 2026-12-17, but no tag, archive or image
+exists; every download is still 0.3.0. To run it, build `main` from source.
+
+### Cryptographic agility
+
+More signature algorithms, on file keys and on HSMs. The ahu bundle format is
+unchanged and existing configurations parse unchanged. The operator-facing
+reference is [Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
+
+**Added**
+
+- **RSA and larger-curve OCSP signing.** `sig_alg` and `hoike sign --sig-alg`
+  accept `ecdsa-p384`, `ecdsa-p521`, `rsa-pkcs1-sha256|384|512` and
+  `rsa-pss-sha256|384|512` for file keys, alongside `ecdsa-p256` and ML-DSA.
+  RSA keys from 2048 to 8192 bits. Demo keys stay P-256/ML-DSA and are
+  refused, not substituted, for the new algorithms.
+- **PKCS#11 signing for every algorithm**, through a provider that discovers
+  mechanisms from the token, prefers combined mechanisms, never falls back to
+  software, finds keys by `key_label` and/or `key_id`, and pools sessions
+  (`session_pool_size`, default 4) with one-shot recovery.
+- **`hoike check` and `hoike serve` probe PKCS#11 tokens**: open the token,
+  report the mechanism, locate the key, verify an on-token self-test
+  signature, apply policy, confirm `responder_cert` certifies the key. Failure
+  exits 1; the server refuses to start.
+- **Live nonce signing for every algorithm** on file and PKCS#11 keys
+  (previously ECDSA P-256 only).
+- **`[crypto]` policy**: profiles `compatibility` (default), `enterprise`,
+  `high-assurance`, `cnsa-1.0`, `pqc-only`, `cnsa-2.0`, with overrides,
+  enforced on every signing pass before a key is used.
+- **Wider verification**: `ahu verify` and CRL sources accept ECDSA
+  P-384/P-521 and RSASSA-PSS issuers and responders.
+- A cryptographic provider layer (`hoike_sign::crypto`), interoperability
+  tests against the OpenSSL command line, and a
+  [cryptographic inventory](https://github.com/czinda/hoike/blob/main/docs/crypto-inventory-2026-12-16.md).
+
+**Changed — check before upgrading a signer**
+
+- A PKCS#11 key's public half is now established at load by an on-token
+  self-test. A token that exposes no public key for a delegated responder key
+  needs `responder_cert` configured; previously such a key was used unverified.
+- A file key whose type does not match `sig_alg`, or a `responder_cert` that
+  does not certify the file key, now fails the signing pass. Previously a
+  mismatched responder certificate was embedded and produced responses relying
+  parties could not verify.
+- Response verification checks the responder certificate's key type and curve
+  against the signature algorithm instead of assuming P-256.
+
+Tests: 373 on default features, 427 with `tls,metrics,pkcs11,dogtag-sync`,
+including a SoftHSM2-backed PKCS#11 test in CI. Hardware ML-DSA and vendor
+HSMs are not exercised. The policy does not yet govern CMS seals or CRL
+verification, and `hoike check` does not evaluate it for file keys.
+
+### Fixes from running the 0.3.0 artifacts
+
+Queued in [czinda/hoike#6](https://github.com/czinda/hoike/pull/6) and recorded
+under 0.3.1 in its changelog. None changes how the responder answers, and none
+is in the 0.3.0 artifacts.
 
 - **Licence texts ship with the binaries.** Release archives add `LICENSE`,
   `LICENSE-APACHE`, `LICENSE-MIT`, `THIRD-PARTY-LICENSES.md`, `README.md` and

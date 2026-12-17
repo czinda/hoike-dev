@@ -228,6 +228,14 @@ generates a distinct ephemeral seal pair instead.
 The ML-DSA algorithms provide post-quantum signing. Use these when your
 PKI deployment requires quantum-resistant certificate status.
 
+**0.3.1 (merged to `main`, not yet tagged)** also accepts `ecdsa-p384`,
+`ecdsa-p521`, `rsa-pkcs1-sha256`, `-sha384`, `-sha512` and `rsa-pss-sha256`,
+`-sha384`, `-sha512`. The key file's type must match (`key/algorithm
+mismatch` otherwise), and RSA and the larger curves need `--signing-key`:
+`--demo-key` supports only `ecdsa-p256` and ML-DSA. In the same build,
+`hoike check` probes each PKCS#11 signing key on its token. See
+[Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
+
 ### CertID compatibility (`--certid-compat`)
 
 | Value | Behavior |

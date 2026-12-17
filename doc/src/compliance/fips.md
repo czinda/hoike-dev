@@ -19,6 +19,8 @@
 
 Enabling `aws-lc-rs`'s FIPS feature would move only the TLS and RSA-verification rows. It is not the fix.
 
+> **0.3.1 (merged to `main`, not yet tagged)** adds RSA and P-384/P-521 signing through AWS-LC (the non-FIPS build) and a `[crypto]` policy with profiles named `cnsa-1.0` and `cnsa-2.0`. A profile restricts which algorithms a signer will use; it does **not** make a deployment CNSA or FIPS 140-3 compliant, and no provider in that build is a validated module. Nothing in the table above changes status. See [Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
+
 ## What a deployment can claim today
 
 - **Signing keys held in a validated HSM, signatures produced by the HSM.** With `signing_key.type = "pkcs11"` the OCSP signature itself is generated inside the HSM's validated boundary. The digest over the response (`SHA-256`) is still computed in software before the mechanism call, so this is a partial claim; state it that way. Of the published 0.3.0 artifacts, the two glibc archives and the container image can load a PKCS#11 module; the static musl archive cannot (`Dynamic loading not supported`) — see [Release Artifacts](../releases/artifacts.md).

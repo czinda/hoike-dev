@@ -509,6 +509,11 @@
         and an <a href="/doc/operator/operations.html">operations runbook</a>.
         <a href="/doc/releases/delivery-status.html">What is and is not built &rarr;</a>
       </p>
+      <p class="hero-desc" style="font-size:0.95rem;margin-top:-1rem;">
+        Merged and awaiting a tag: <strong>0.3.1</strong> &mdash; RSA, P-384 and
+        P-521 signing on file keys and HSMs, and a
+        <a href="/doc/operator/crypto-policy.html">crypto policy</a>.
+      </p>
       <blockquote class="hero-metaphor">
         <strong>hoike</strong> (Hawaiian) &mdash; to show, to exhibit, to testify.
         An OCSP responder does exactly one thing: it testifies to the status of
@@ -679,6 +684,15 @@
              state writers. <code>cargo audit</code> and <code>cargo deny</code>
              gate every pull request; the audit reports zero vulnerabilities at
              0.3.0.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Crypto Agility (0.3.1)</h3>
+          <p>Merged to <code>main</code>, not yet in a release: OCSP signing
+             with RSA (PKCS#1 v1.5 and PSS), P-384 and P-521 on file keys and
+             PKCS#11 tokens, a <code>[crypto]</code> policy with CNSA-style
+             profiles, and a token probe in <code>hoike check</code>. A
+             profile restricts algorithms; it is not a compliance claim.
+             <a href="/doc/operator/crypto-policy.html">Algorithms and policy &rarr;</a></p>
         </div>
         <div class="feature-card">
           <h3>Release Artifacts</h3>
