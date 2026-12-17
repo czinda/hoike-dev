@@ -13,9 +13,39 @@ separates what is built from what is qualified.
 ## On `main` since 0.3.1 (unreleased)
 
 Merged after the `v0.3.1` tag, so **not in the 0.3.1 archives or image**. The
-upstream changelog files these under its 0.3.1 heading; the tag predates
-them. To use them now, build `main` from source.
+upstream changelog files the seal work under `[Unreleased]` and the rest
+under its 0.3.1 heading; the tag predates all of it. To use them now, build
+`main` from source.
 
+- **ML-DSA and RSA seal keys.** `seal_key`, `hoike sign --seal-key` and
+  `ahu apply --seal-key` accept ML-DSA-44/65/87 and RSA (2048–8192 bits)
+  PKCS#8 files as well as ECDSA P-256. The type is read from the file. A new
+  `seal_alg` setting and `--seal-alg` flag choose the RSA form: RSASSA-PSS
+  (`rsa-pss-sha256`, the default) or PKCS#1 v1.5, each with SHA-256, SHA-384
+  or SHA-512. A `pqc-only` or `cnsa-2.0` deployment can now seal its bundles
+  with ML-DSA. See [CMS Seals](../compliance/cms-seals.md).
+- **`[crypto] policy` governs the seal key, and refuses.** In 0.3.1 the
+  policy ignores the seal. Now a seal key outside the profile stops the
+  signing pass: `cnsa-2.0` needs ML-DSA-87, `pqc-only` any ML-DSA,
+  `cnsa-1.0` RSA of at least 3072 bits with SHA-384, `high-assurance`
+  RSA-4096 with SHA-384/512 or ML-DSA. **A signer on one of those profiles
+  with a P-256 seal must replace its seal key when it upgrades.**
+  `compatibility` (the default) and `enterprise` still accept P-256.
+- **Edges upgrade before a seal changes algorithm.** Edges on 0.3.1 or
+  earlier verify P-256 seals only; they refuse an ML-DSA or RSA seal and keep
+  serving the generation they have. P-256 seals work in both directions
+  between 0.3.0 binaries and `main`. The bundle format version is unchanged.
+  The procedure is in the
+  [runbook](../operator/operations.md#changing-the-seal-key-or-algorithm).
+- **The seal algorithm is reported.** `hoike check` on a signer loads each
+  seal key, makes and verifies a seal, applies the policy and prints the
+  algorithm; on an edge it names the algorithm of the authenticated seal.
+  `ahu inspect` has a Seal section, `ahu verify --config` prints the
+  algorithm, and `POST /api/admin/bundles/verify` returns `seal_algorithm`.
+- **Seals are tested against OpenSSL's CMS.** `openssl cms -verify` accepts
+  every seal algorithm hoike writes, and the `ahu` reader verifies seals
+  `openssl cms -sign` makes. Three new golden vectors are RSA-PSS, RSA
+  PKCS#1 and ML-DSA-87 seals made by OpenSSL 3.5.
 - **ML-DSA signing keys written by OpenSSL load.** `openssl genpkey -algorithm
   ML-DSA-65` writes the private key in the `both` form of RFC 9881 §6 (the
   32-byte seed and the expanded key together). 0.3.0 and 0.3.1 read only the
@@ -39,12 +69,11 @@ them. To use them now, build `main` from source.
   tests had never run in CI. A new job (`sql-mirrors`) runs them against
   PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4, and fails if any is
   skipped. Both new jobs gate image publication.
-- Tests: 377 on default features, 432 with `tls,metrics,pkcs11,dogtag-sync`.
+- Tests: 403 on default features, 458 with `tls,metrics,pkcs11,dogtag-sync`.
 
-Two things this work established that are still open: no command or
-configuration can produce an ML-DSA CMS seal, so a `pqc-only` deployment
-still seals with ECDSA P-256; and vendor HSMs, a live 389 DS and the SQL
-backends over TLS remain unqualified.
+Still open: the seal key is always a file — there are no PKCS#11 seal keys,
+and no P-384, P-521 or EdDSA seals — and vendor HSMs, a live 389 DS and the
+SQL backends over TLS remain unqualified.
 
 ## 0.3.1 — 2026-12-17
 

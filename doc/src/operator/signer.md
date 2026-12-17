@@ -231,7 +231,7 @@ For an HSM-backed signer on RHEL 9, use the container image or build from source
 
 `CKR_USER_ALREADY_LOGGED_IN` on login is treated as success, because PKCS#11 permits one logged-in user per token. Batch, live, and rotation signers can therefore coexist on the same token.
 
-Two limits remain: live nonce signing requires the configured ECDSA key (file or HSM) — ML-DSA live signing is not supported — and seal keys are always software P-256 keys, never HSM-backed.
+Since 0.3.1 live nonce signing uses the same key and `sig_alg` as batch signing, for file and PKCS#11 keys alike; 0.3.0 signed live responses with ECDSA P-256 only, and the demo key still does. One limit remains: the seal key is always a file, never HSM-backed.
 
 ## Dual-Algorithm Bundles
 
@@ -279,9 +279,33 @@ seal_key  = "/etc/hoike/keys/seal.p8"
 seal_cert = "/etc/hoike/keys/seal.crt"   # PEM or DER
 ```
 
+### Seal key algorithms
+
+In 0.3.1 and earlier the seal key is an ECDSA P-256 PKCS#8 file.
+
+On `main` since 0.3.1 (unreleased) it may also be ML-DSA-44/65/87 or RSA
+(2048–8192 bits). The type is read from the file, so a P-256 or ML-DSA key
+needs no other setting. An RSA key seals with RSASSA-PSS and SHA-256 unless
+`seal_alg` names another form:
+
+```toml
+seal_key  = "/etc/hoike/keys/seal-rsa-3072.p8"
+seal_cert = "/etc/hoike/keys/seal-rsa-3072.crt"
+seal_alg  = "rsa-pss-sha384"   # or rsa-pss-sha256|512, rsa-pkcs1-sha256|384|512
+```
+
+`[crypto] policy` applies to the seal key and refuses one outside the
+profile. `hoike check` loads each configured seal key, makes a seal, verifies
+it against `seal_cert` and prints the algorithm, so a wrong key, certificate
+or `seal_alg` shows before the signer restarts. Edges on 0.3.1 or earlier
+verify P-256 seals only: upgrade them before changing the algorithm.
+[CMS Seals](../compliance/cms-seals.md) has the algorithm table and the
+policy rules; the [runbook](./operations.md#changing-the-seal-key-or-algorithm)
+has the procedure.
+
 ### Key separation
 
-The seal key must be **cryptographically distinct** from the CA's OCSP signing key. ECDSA signers prove this at every signing pass by signing the domain-separated message `hoike:seal-ocsp-key-separation:v1`, which hoike verifies under the seal public key. The same key material reached via different paths or symlinks is rejected — the proof is over the key, not the file name. A failed proof fails the signing pass before anything is produced or published.
+The seal key must be **cryptographically distinct** from the CA's OCSP signing key. ECDSA signers prove this at every signing pass by signing the domain-separated message `hoike:seal-ocsp-key-separation:v1`, which hoike verifies under the seal public key. The same key material reached via different paths or symlinks is rejected — the proof is over the key, not the file name. A failed proof fails the signing pass before anything is produced or published. On `main` since 0.3.1, where both keys may be of any supported algorithm, the signing path compares the two public keys, which covers every pairing.
 
 ### Seal preflight
 

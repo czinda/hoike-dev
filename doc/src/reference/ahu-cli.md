@@ -51,6 +51,8 @@ Reads the bundle's CBOR manifest and prints a human-readable summary:
   name/key hashes, **epoch**, ResponderID and **completeness**
   (`partial` or `authoritative-complete`)
 - **Layout** -- byte ranges of header, manifest, seal, index and data
+- **Seal** (on `main` since 0.3.1) -- the seal's algorithm, signer key,
+  manifest digest, signer subject and certificate fingerprint
 
 This command does not verify the bundle's integrity or authenticate its
 seal -- use `ahu verify` for that. It needs no configuration and no
@@ -111,6 +113,21 @@ Two scopes for one CA is normal: the default `certid_compat = "dual"`
 publishes every certificate under both its SHA-256 and SHA-1 CertID, so
 the bundle carries three certificates as six entries.
 
+On `main` since 0.3.1 the output has a Seal section before the layout. It
+describes the seal and checks the signature only against the certificate
+carried in the seal itself, which anyone can put there -- so it says `trust
+NOT checked`. `ahu verify --config` is the trust decision.
+
+```text
+── Seal ──
+  algorithm:      rsa-pss-sha384
+  signer key:     rsa-3072
+  manifest digest: sha384
+  signer:         CN=hoike-wire-profile-0.1-rsa
+  signer SHA-256: e92a6b65e53c54be650465a9bce7c804f3242558363edbe81cb2b1d5a1a84091
+  signature:      consistent with the embedded certificate (trust NOT checked)
+```
+
 ### Bundle ID
 
 Since 0.3.0 every generation carries a unique **Bundle ID**, and the same
@@ -162,7 +179,10 @@ without verifying the seal at all, which is why the mode is now explicit.)
 - **`--config <PATH>`** (authenticated): the CMS seal must verify and the
   signer certificate must chain to the locally configured trust -- a
   chain carried inside the bundle is never sufficient on its own.
-  Structure, digests, and index sort order are checked as well.
+  Structure, digests, and index sort order are checked as well. On `main`
+  since 0.3.1 the output names the algorithm of the authenticated seal
+  (`Seal algorithm: ml-dsa-87 (signer key ml-dsa-87, manifest digest
+  sha512)`).
 - **`--structure-only`**: structural integrity only -- header, manifest
   digests against the index and data sections, and sort order.
   Authenticity is not checked.
@@ -293,8 +313,9 @@ ahu apply <BASE> <DELTAS>... -o <OUT> [OPTIONS]
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
 | `-o <OUT>` | Yes | -- | Output path for the resulting bundle |
-| `--seal-key <FILE>` | No | -- | P-256 PKCS#8 seal key; omit to produce an unsigned intermediate |
+| `--seal-key <FILE>` | No | -- | PKCS#8 seal key: ECDSA P-256, and on `main` since 0.3.1 also ML-DSA or RSA. Omit to produce an unsigned intermediate |
 | `--seal-cert <FILE>` | No | -- | PEM or DER certificate matching `--seal-key` |
+| `--seal-alg <ALG>` | No | from the key | On `main` since 0.3.1. Seal algorithm for an RSA `--seal-key`: `rsa-pss-sha256` (default), `rsa-pss-sha384\|512` or `rsa-pkcs1-sha256\|384\|512`. Requires `--seal-key` |
 | `--input-signer-pin <FILE>` | No | -- | Trusted input signer certificate (repeat for multiple signers) |
 
 ### Description
