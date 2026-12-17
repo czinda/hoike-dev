@@ -5,7 +5,7 @@ The signer is the security-critical half of hoike's split architecture. It holds
 ```mermaid
 flowchart LR
     CRL[CRL / Dogtag] -->|revocation state| S[Signer]
-    S -->|ahu bundle| G[Gossip / Export]
+    S -->|ahu bundle| G[Your distribution: shared volume, copy, media]
     G --> E1[Edge 1]
     G --> E2[Edge 2]
     G --> EN[Edge N]
@@ -18,10 +18,14 @@ Set `mode = "signer"` in the `[server]` section:
 ```toml
 [server]
 mode   = "signer"
-listen = "0.0.0.0:2560"
+listen = "127.0.0.1:2560"
 ```
 
-In signer mode, hoike does **not** serve OCSP responses to clients directly. Its job is to produce ahu bundles and distribute them to edge nodes (via gossip, manual copy, or scheduled fetch).
+A signer's job is to produce ahu bundles. It writes each generation to `bundle_dir/<label>.ahu`; **getting that file to the edges is up to you** — a shared read-only volume, a scheduled copy, or removable media (see [Edge Mode](./edge.md#bundle-acquisition)). Gossip announces new generations but does not carry or fetch them.
+
+A signer still answers OCSP on `server.listen` — that is how edges relay nonce-bearing requests to it under `nonce_policy = "forward"` — but it is not meant to face relying parties. Bind it to a private interface, as the example does with `127.0.0.1`.
+
+The shipped `hoike-signer.service` unit, its sandbox and the filesystem layout are described in [Deployment Packaging](./deployment.md).
 
 ## Revocation Sources
 
@@ -41,7 +45,9 @@ path        = "/var/lib/hoike/crls/enterprise.crl"
 issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"   # required
 ```
 
-The signer re-reads the CRL file on every batch cycle. An external process (e.g., `cron` + `curl`) is responsible for keeping the CRL file up to date.
+The signer re-reads the CRL file on every batch cycle. **hoike does not fetch CRLs**: `path` is a local file, and an external process (for example `cron` + `curl`) is responsible for keeping it up to date. Write the new CRL to a temporary file and rename it into place.
+
+A CRL lists revocations, not issuances. A CRL-backed scope is therefore `partial`, and with no further input it can answer only `revoked` (for a serial on the CRL) or `unauthorized` (for everything else, including every valid certificate you have issued). The one-shot `hoike sign` command accepts `--good-serials FILE` to add `good` entries; there is no configuration key for it, so a signer running as a service gets positive issuance only from a directory source. If you see `unauthorized` for a certificate you know is good, check this first.
 
 ### Dogtag 389 DS syncrepl (requires `--features dogtag-sync`)
 
@@ -60,7 +66,7 @@ bind_dn          = "cn=Directory Manager"
 bind_password_env = "HOIKE_LDAP_PASSWORD"
 ```
 
-The adapter performs an initial full refresh, then uses the sync cookie for incremental updates. Directories that do not expose the RFC 4533 Sync Request control (such as stock 389 DS) fall back to one full poll per batch — see [Revocation Sources](./revocation-sources.md#full-poll-fallback). Certificate statuses are mapped: `VALID`→Good, `REVOKED`→Revoked (with reason/time), `REVOKED_EXPIRED`→Revoked, `EXPIRED`/`INVALID`→skipped.
+The adapter performs an initial full refresh, then uses the sync cookie for incremental updates. Directories that do not expose the RFC 4533 Sync Request control (such as stock 389 DS) fall back to one full poll per batch — see [Revocation Sources](./revocation-sources.md#change-feeds). Certificate statuses are mapped: `VALID`→Good, `REVOKED`→Revoked (with reason/time), `REVOKED_EXPIRED`→Revoked, `EXPIRED`/`INVALID`→skipped.
 
 ## Batch Production
 
@@ -70,7 +76,7 @@ The signer produces ahu bundles on a recurring schedule controlled by per-CA tim
 |----------------------|---------|---------------------------------------------------------------------------------------------------|
 | `batch_interval`     | `3600`  | How often (seconds) the signer produces a new bundle                                              |
 | `validity_secs`      | `86400` | Response validity window (`nextUpdate` − `thisUpdate`), in seconds                                 |
-| `jitter_secs`        | `7200`  | Upper bound of randomized jitter added to `nextUpdate` (thundering-herd avoidance)                |
+| `jitter_secs`        | `7200`  | Upper bound of per-certificate jitter added to `nextUpdate` (thundering-herd avoidance) |
 | `max_age_fraction`   | `0.5`   | Fraction of the validity window advertised as the edge's HTTP `Cache-Control: max-age`; in `(0, 1]` |
 | `archive_cutoff_secs`| `0`     | Drop entries for certificates expired more than this many seconds ago. **Only effective for dogtag-sync sources** — a CRL carries no per-certificate `notAfter` — and `hoike check` warns if you set it on a CRL-backed CA. Entries with unknown expiry are never dropped. |
 
@@ -101,7 +107,7 @@ To increase the outage budget, increase `validity_secs` — but longer validity 
 
 ### Jitter
 
-The `jitter_secs` key bounds a random offset added to each response's `nextUpdate`. This prevents all responses in a bundle from expiring at exactly the same instant, which would cause a cache stampede at relying parties. Jitter is bounded by the source's own `nextUpdate` and can shorten a response's window, never extend it.
+The `jitter_secs` key bounds a per-entry offset added to each response's `nextUpdate`. This prevents all responses in a bundle from expiring at exactly the same instant, which would cause a cache stampede at relying parties. Jitter only ever lengthens a response's window, so the outage budget above is a floor. The result is then capped by the source's own `nextUpdate`: a CRL issued with a 6-hour `nextUpdate` caps every response — and your outage budget — at 6 hours, whatever `validity_secs` says. `ahu inspect` shows the spread as `next_update_min` and `next_update_max`.
 
 ## Signing Configuration
 
@@ -194,13 +200,22 @@ key_label   = "ocsp-signing"
 pin_env     = "HOIKE_HSM_PIN"
 ```
 
-Omit `pin` and `pin_env` to prompt interactively at startup (recommended for production). Tested with Kryoptic; documented paths for Thales Luna, Entrust nShield, Utimaco CryptoServer, and FutureX Vectera.
+Omit `pin` and `pin_env` to prompt interactively at startup (recommended for production). Exercised against SoftHSM2 and Kryoptic; the Thales Luna, Entrust nShield, Utimaco CryptoServer and FutureX Vectera module paths are documented but **not qualified against the hardware**.
 
-Build with HSM support:
+> **0.3.1 (merged to `main`, not yet tagged)** extends PKCS#11 signing from ECDSA P-256 and ML-DSA to P-384, P-521, RSA PKCS#1 v1.5 and RSASSA-PSS, adds `key_id` and a session pool, binds the key's public half with an on-token self-test, and makes `hoike check` and `hoike serve` probe the token before anything is signed. A delegated responder key whose public half is not on the token then needs `responder_cert`. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
 
-```sh
-cargo build --release --features pkcs11
-```
+### Which binary can use an HSM
+
+PKCS#11 needs a binary built with the `pkcs11` feature that can also load a shared library at run time. For the 0.3.0 release that means:
+
+| You have | PKCS#11 signing |
+|---|---|
+| A `-gnu` release archive | Yes — on a host with glibc 2.38 or later (RHEL 10, Debian 13, Ubuntu 24.04). It does not start on RHEL 9, Debian 12 or Ubuntu 22.04. |
+| The musl release archive | **No.** A static binary cannot load the vendor module; the signer stops at its first pass with `Dynamic loading not supported`. |
+| The container image | Yes, with the vendor module mounted into the container. Not exercised in CI. |
+| A source build with `--features pkcs11` | Yes, on any supported host. |
+
+For an HSM-backed signer on RHEL 9, use the container image or build from source. See [Release Artifacts](../releases/artifacts.md).
 
 ### Live Nonce Signing from an HSM
 
@@ -235,12 +250,13 @@ hoike monitors OCSP signing certificate expiry and can execute a renewal command
 
 ```toml
 [ca.key_rotation]
-renew_before_days    = 7
-check_interval_hours = 1
-rotation_command     = "/usr/local/bin/renew-ocsp-cert.sh"
+renew_before_days = 7
+rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh"
 ```
 
-The signer checks the responder certificate at each batch interval. When the certificate is within `renew_before_days` of expiry, hoike logs a warning and runs `rotation_command`. When the certificate has expired, hoike logs an error — responses signed with an expired certificate will be rejected by clients.
+The signer checks the responder certificate once before startup and again before every generation pass, so the cadence is `batch_interval`. When the certificate is within `renew_before_days` of expiry, hoike logs a warning and runs `rotation_command`. If the certificate is outside its validity window after that check, the pass is refused rather than producing responses nobody will trust — the epoch stops advancing and the outage budget starts to drain.
+
+> `check_interval_hours` is accepted by the configuration parser and **does nothing** in 0.3.0. See [Key Rotation](./key-rotation.md).
 
 ## CMS Seal
 
@@ -274,7 +290,7 @@ When `urgent_revocation = true` (the default), the signer polls the revocation s
 urgent_revocation = true   # default
 ```
 
-This is critical for high-security deployments where the standard batch interval creates an unacceptable revocation propagation delay. The off-cycle bundle is distributed to edges through the normal gossip or pull mechanism.
+This is critical for high-security deployments where the standard batch interval creates an unacceptable revocation propagation delay. The off-cycle bundle is a full generation (delta production is not implemented) written to the same `<label>.ahu`; it reaches edges through whatever distribution you run, so your copy interval is part of your revocation latency.
 
 Set `urgent_revocation = false` only if your revocation SLA is satisfied by the regular batch interval.
 
@@ -305,7 +321,11 @@ listen = "127.0.0.1:2560"
 [storage]
 bundle_dir = "/var/lib/hoike/bundles"
 state_db   = "/var/lib/hoike/state"
+# The signer admits its own bundles under the same fail-closed seal policy
+# as an edge, so it pins its own seal certificate.
+seal_signer_pins = ["/etc/hoike/keys/seal.crt"]
 
+# Optional: announce generations to the fleet view. Does not move bundles.
 [gossip]
 enabled      = true
 bind         = "0.0.0.0:7946"
@@ -343,8 +363,12 @@ path = "/etc/hoike/ocsp-signing.key"
 
 - **Key protection:** The signer is the only component that touches private keys. Run it on a hardened host with restricted network access. In high-security deployments, consider an air-gapped signer that exports bundles to removable media (see [Air-Gap Deployments](./air-gap.md)).
 
-- **Monitoring:** Watch `bundle_production_seconds` (histogram) and `bundle_next_update_seconds` (gauge) metrics. Alert when `bundle_next_update_seconds` drops below your outage budget threshold.
+- **Monitoring:** Watch `hoike_signer_generation_duration_seconds` (histogram), `hoike_bundle_epoch` and `hoike_bundle_next_update_seconds` (gauges). Alert when `hoike_bundle_next_update_seconds` drops below a fraction of your outage budget, and when the epoch stops advancing. See [Monitoring and Alerting](./monitoring.md).
 
-- **Backup:** The `state_db` directory contains epoch high-water marks used for [anti-rollback protection](./anti-rollback.md). Back it up — but never restore an old snapshot, as this could allow rollback attacks.
+- **Bundle identity:** Every generation carries a UUIDv7 `bundle_id`, logged in the `signer_generation` audit event and shown by `ahu inspect`, `GET /api/admin/bundles` and the web UI. Quote it when correlating a signer pass with what an edge is serving.
+
+- **Backup:** The `state_db` directory contains the epoch high-water marks used for [anti-rollback protection](./anti-rollback.md), the committed bundle snapshots and — for a directory source — the SQL issuance mirror. Back up the whole directory as one unit and restore it as one unit, to the same path. Restoring marks older than what the fleet has already admitted is a rollback of your own signer; the [Operations Runbook](./operations.md#8-backup-and-restore) has the procedure.
+
+- **One signer per CA:** Two signers producing for the same scope is a fork, and edges will reject one chain. There is no signer election or fencing; failover to a standby is a manual, deliberate act.
 
 - **Scaling:** The signer does not need horizontal scaling — bundle production is inherently serial per CA. For multiple CAs, configure multiple `[[ca]]` sections in a single signer (see [Multi-CA Routing](./multi-ca.md)).

@@ -96,7 +96,7 @@ State is **operator-acknowledged, not a cache**. Opening state is strict:
 
 This is why `state_db` is a separate path from `bundle_dir`:
 
-- `bundle_dir` can be ephemeral — bundles are replaceable (re-pull from signer or re-import)
+- `bundle_dir` can be ephemeral on a connected edge — bundles are replaceable (re-publish from the signer or re-import)
 - `state_db` is **persistent state** — mount it on durable storage, back it up, and include it in disaster recovery plans
 
 In containerized environments, `state_db` should be on a persistent volume, not an ephemeral container filesystem.
@@ -115,9 +115,9 @@ Back up and restore the state directory — marks, snapshots, and lock file — 
 
 ## Critical Alerts
 
-Two metrics form the foundation of hoike operational monitoring:
+Two metrics form the foundation of hoike operational monitoring. Both have shipped alert rules — `HoikeBundleExpiringSoon` / `HoikeBundleExpired` and `HoikeBundleRollbackRejected` / `HoikeBundleForkRejected` / `HoikeBundleLoadFailing` — described in [Monitoring and Alerting](./monitoring.md):
 
-### `bundle_next_update_seconds`
+### `hoike_bundle_next_update_seconds`
 
 **What:** Gauge showing seconds until the current bundle's `nextUpdate` timestamp.
 
@@ -132,7 +132,7 @@ Two metrics form the foundation of hoike operational monitoring:
 
 The warning threshold should be comfortably above `batch_interval` (default 3600 s). With a 24h validity and 1h batch interval, alerting at 4h gives you three missed batches before going critical.
 
-### `bundle_load_failures` (by reason)
+### `hoike_bundle_load_failures_total` (by reason)
 
 **What:** Counter of failed bundle loads, labeled by rejection reason (`rollback`, `fork`, `bundle`, `state`, `io`, `other`).
 

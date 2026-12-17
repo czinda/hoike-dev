@@ -12,7 +12,10 @@ hoike [OPTIONS] <COMMAND>
 
 | Option | Description |
 |--------|-------------|
-| `--help` | Print help |
+| `-h`, `--help` | Print help |
+| `-V`, `--version` | Print the version (`hoike 0.3.0`). Added in 0.3.0. |
+
+`--config` defaults to `hoike.toml` in the current directory on every subcommand that takes it; in practice, always pass it.
 
 ---
 
@@ -28,7 +31,7 @@ hoike serve --config <PATH>
 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
-| `--config <PATH>` | Yes | -- | Path to the `hoike.toml` configuration file |
+| `--config <PATH>` | No | `hoike.toml` | Path to the configuration file |
 
 ### Description
 
@@ -39,8 +42,19 @@ configuration file (`edge`, `signer`, or `combined`).
 In **edge mode**, the server loads bundle files into memory and serves
 responses at memory-read speed with no cryptographic work at request time.
 
+In **signer** and **combined** mode it also runs the signer loop, producing
+a new generation every `batch_interval` and, with `urgent_revocation`,
+off-cycle when a new revocation is seen.
+
 If gossip is enabled in the configuration, the server also starts a SWIM
-protocol listener for fleet coordination and bundle distribution.
+protocol listener for fleet membership and generation announcements.
+Gossip does not distribute bundles.
+
+`serve` requires an initialized state directory (`hoike init-state`) and
+holds its exclusive writer lock for the life of the process. It refuses a
+configuration that needs a feature the binary was built without --
+`admin_tls` or `metrics_tls` without `tls`, `metrics_listen` without
+`metrics`.
 
 ### Example
 
@@ -62,7 +76,7 @@ hoike init-state --config <PATH>
 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
-| `--config <PATH>` | Yes | -- | Path to the `hoike.toml` configuration file |
+| `--config <PATH>` | No | `hoike.toml` | Path to the configuration file |
 
 ### Description
 
@@ -87,8 +101,8 @@ hoike init-state --config /etc/hoike/hoike.toml
 
 ## hoike check
 
-Validate configuration, bundles, and connectivity without starting the
-server.
+Validate configuration and authenticate bundles without starting the
+server or touching state.
 
 ```
 hoike check --config <PATH>
@@ -98,28 +112,68 @@ hoike check --config <PATH>
 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
-| `--config <PATH>` | Yes | -- | Path to the `hoike.toml` configuration file |
+| `--config <PATH>` | No | `hoike.toml` | Path to the configuration file |
 
 ### Description
 
-Performs a comprehensive pre-flight check:
+A read-only pre-flight check. It never creates or changes state and does
+not take the writer lock, so it can run alongside a serving process.
 
-1. **Config parsing** -- validates the TOML configuration syntax and
-   structure
-2. **Bundle verification** -- for each configured `[[ca]]` entry, verifies
-   the referenced bundle file exists and passes seal verification
-3. **Storage access** -- confirms `bundle_dir` and `state_db` directories
-   exist and are writable
-4. **Gossip connectivity** -- if gossip is enabled, attempts to resolve
-   and connect to seed nodes
+1. **Configuration** -- parses the TOML (unknown keys are errors) and
+   applies the same validation rules as `serve`.
+2. **Build and transport** -- refuses a configuration this binary cannot
+   honour: `admin_tls` or `metrics_tls` in a build without `tls`,
+   `metrics_listen` in a build without `metrics`. These are reported under
+   a `Build/transport:` label.
+3. **Trusted channels** -- reports the effective posture of every
+   management and inter-component channel (admin listener, metrics
+   listener, directory source, forwarding, gossip authentication mode and
+   whether unsigned gossip frames are accepted). When there are none it
+   says so explicitly:
+   `None configured — the OCSP data plane on server.listen is the only
+   channel, and it is plaintext by design`.
+4. **Bundles** -- for each configured `[[ca]]`, loads
+   `bundle_dir/<label>.ahu` (or the CA's `bundle_file`) and authenticates
+   its CMS seal under the configured trust policy, reporting the signer
+   fingerprint and each scope's epoch and completeness. A missing or
+   rejected bundle is reported with the path that was looked for.
 
-Reports issues with clear error messages. Exit code 0 on success, non-zero
-on failure.
+Exit code 0 on success, non-zero on failure. Three things to know:
+
+- It **fails until a bundle exists**, so it is a pre-flight check, not a
+  liveness probe on a cold volume.
+- It does **not** consult the anti-rollback store: whether a bundle's
+  epoch would be accepted is decided at `serve` or `import` time
+  ("Installation eligibility not checked").
+- Run it with the binary you will deploy. The build checks depend on the
+  features compiled in.
 
 ### Example
 
 ```sh
 hoike check --config /etc/hoike/hoike.toml
+```
+
+```text
+  Config:    OK (/etc/hoike/hoike.toml)
+  Mode:      edge
+  Listen:    0.0.0.0:2560
+  Bundle:    /var/lib/hoike/bundles
+
+  ── Transport / Trusted Channels (NIAP PPCA) ──
+    None configured — the OCSP data plane on server.listen is the only channel, and it is plaintext by design (responses carry their own signatures and CMS seal).
+
+  Bundle:    /var/lib/hoike/bundles/demo-ca.ahu
+    Seal: authenticated (signer SHA-256: 2cfea351262015a2f46c7cd27b07ef92a6d0024f854004945cd7554766ebec21)
+    Scope: f84b96e80da5aad9ae56c006606c4c8f8bf5136104f89be54284549fe5f7094e epoch=1 completeness=Partial
+    Scope: 475cf41faf5fe480fda9969f6b9a2fbc2bfb31b9 epoch=1 completeness=Partial
+
+  Bundles:   1
+  Scopes:    2
+  Entries:   6
+
+  Read-only configuration and bundle authentication checks passed.
+  Installation eligibility not checked.
 ```
 
 ---
@@ -174,6 +228,14 @@ generates a distinct ephemeral seal pair instead.
 The ML-DSA algorithms provide post-quantum signing. Use these when your
 PKI deployment requires quantum-resistant certificate status.
 
+**0.3.1 (merged to `main`, not yet tagged)** also accepts `ecdsa-p384`,
+`ecdsa-p521`, `rsa-pkcs1-sha256`, `-sha384`, `-sha512` and `rsa-pss-sha256`,
+`-sha384`, `-sha512`. The key file's type must match (`key/algorithm
+mismatch` otherwise), and RSA and the larger curves need `--signing-key`:
+`--demo-key` supports only `ecdsa-p256` and ML-DSA. In the same build,
+`hoike check` probes each PKCS#11 signing key on its token. See
+[Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
+
 ### CertID compatibility (`--certid-compat`)
 
 | Value | Behavior |
@@ -196,6 +258,20 @@ Certificates listed here are marked as **good** in the OCSP responses.
 Certificates found in the CRL are marked as **revoked**. Certificates in
 neither list produce no bundle entry; serving nodes answer them per their
 miss handling (see the [Request Path](../architecture/request-path.md)).
+Blank lines and lines starting with `#` are ignored.
+
+Without this file, a CRL-backed bundle holds revoked entries only and
+answers `unauthorized` for every valid certificate. There is no
+configuration-file equivalent: `--good-serials` exists only on this
+command.
+
+> **Known issue.** If a serial is on the CRL and also in this file, the
+> revocation wins -- as long as the two are byte-identical. A revoked
+> serial repeated here with different zero-padding (`0A` vs `000A`) is
+> emitted as a second entry for the same CertID: `hoike sign` exits 0 and
+> the bundle is then rejected at load with `duplicate entry key`. Use the
+> CA's own hex form, and run `hoike check` against the bundle before it
+> leaves the signer.
 
 ### Epoch numbering
 
@@ -207,7 +283,14 @@ identical generation, such as a restart replay).
 `hoike sign` is offline: it reads no serving state and writes none. There
 is no auto-increment -- `--epoch` defaults to `1`, and the operator
 supplies the next epoch for the CA explicitly when producing successive
-generations.
+generations. (A signer running under `hoike serve` derives the next epoch
+itself.)
+
+### Bundle identity
+
+Every bundle `hoike sign` produces is assigned a fresh UUIDv7 `bundle_id`,
+shown by `ahu inspect`. Signing the same inputs twice yields two bundles
+with different IDs.
 
 ### Example
 
@@ -239,8 +322,8 @@ hoike sign \
 
 ## hoike import
 
-Install a bundle for air-gap or enclave deployments where gossip is not
-available.
+Install a bundle from a file, offline. This is the installation path for
+air-gap and enclave deployments.
 
 ```
 hoike import --bundle <PATH> --ca <LABEL> --config <PATH>
@@ -252,7 +335,7 @@ hoike import --bundle <PATH> --ca <LABEL> --config <PATH>
 |------|----------|---------|-------------|
 | `--bundle <PATH>` | Yes | -- | Path to the ahu bundle file to install |
 | `--ca <LABEL>` | Yes | -- | Configured CA label whose destination to install into |
-| `--config <PATH>` | Yes | -- | Path to hoike.toml (determines the CA destination and state directory) |
+| `--config <PATH>` | No | `hoike.toml` | Path to the configuration file (determines the CA destination and state directory) |
 
 ### Description
 
@@ -283,11 +366,12 @@ hoike import --bundle /mnt/usb/enterprise.ahu \
 
 ## hoike query
 
-Query a running OCSP responder with optional algorithm preference
+Query a running OCSP responder, with optional algorithm preference
 negotiation.
 
 ```
-hoike query --url <URL> --serial <HEX> --issuer-name-b64 <B64> --issuer-key-b64 <B64> [OPTIONS]
+hoike query --url <URL> --cert <FILE> --issuer <FILE> [OPTIONS]
+hoike query --url <URL> --serial <HEX> --issuer <FILE> [OPTIONS]
 ```
 
 ### Options
@@ -295,17 +379,36 @@ hoike query --url <URL> --serial <HEX> --issuer-name-b64 <B64> --issuer-key-b64 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
 | `--url <URL>` | Yes | -- | Responder URL (e.g., `http://localhost:2560`) |
-| `--serial <HEX>` | Yes | -- | Hex-encoded certificate serial number |
-| `--issuer-name-b64 <B64>` | Yes | -- | Base64-encoded DER issuer name |
-| `--issuer-key-b64 <B64>` | Yes | -- | Base64-encoded issuer public key bytes |
+| `--cert <FILE>` | * | -- | The certificate to ask about (PEM or DER). Supplies the serial number, and is cross-checked against `--issuer`. *Added in 0.3.0.* |
+| `--issuer <FILE>` | † | -- | The issuing CA certificate (PEM or DER). Supplies both issuer hashes. *Added in 0.3.0.* |
+| `--serial <HEX>` | * | -- | Hex-encoded serial number; not needed with `--cert` |
+| `--issuer-name-b64 <B64>` | † | -- | Base64-encoded DER issuer name, pre-extracted. Prefer `--issuer`. |
+| `--issuer-key-b64 <B64>` | † | -- | Base64-encoded issuer public key bytes, pre-extracted. Prefer `--issuer`. |
 | `--prefer <ALGS>` | No | -- | Comma-separated preferred algorithms (e.g., `ml-dsa-87,ecdsa-p256`) |
+
+\* One of `--cert` or `--serial`. † Either `--issuer`, or both
+`--issuer-name-b64` and `--issuer-key-b64`.
 
 ### Description
 
-Builds an OCSP request for the given serial number and issuer, sends it
-to the specified responder, and prints the parsed response: per-response
-certificate status (**GOOD** / **REVOKED** with reason / **UNKNOWN**),
-signature algorithm, timestamps, and nonce handling.
+Builds an OCSP request, sends it to the responder, and prints the parsed
+response: HTTP status, OCSP response status, signature algorithm, and the
+per-response certificate status (**GOOD** / **REVOKED** / **UNKNOWN**).
+
+With `--issuer`, the issuer hashes are derived with the same rules the
+signer uses -- the issuing certificate's subject DER and the raw bits of
+its SPKI key -- and the derived SHA-256 issuer name and key hashes are
+printed before the request is sent. They are the values `ahu inspect`
+shows for the bundle's CA scope, so a query that comes back `unauthorized`
+can be diagnosed by comparing the two.
+
+With both `--cert` and `--issuer`, the pair is checked first. If the
+issuer did not issue the certificate the query is refused, with the two
+names, rather than sent to a responder that could only answer
+`unauthorized`.
+
+The pre-extracted base64 flags remain for cases with no issuer certificate
+at hand. They produce a byte-identical CertID.
 
 When `--prefer` is specified, the request includes an RFC 6960 §4.4.7.1
 `PreferredSignatureAlgorithms` extension built from the comma-separated
@@ -316,18 +419,37 @@ returns the ML-DSA response.
 ### Example
 
 ```sh
-# Basic query
+# Ask about a certificate
 hoike query \
   --url http://localhost:2560 \
-  --serial 0A1B2C \
-  --issuer-name-b64 "..." \
-  --issuer-key-b64 "..."
+  --cert /etc/pki/leaf.pem \
+  --issuer /etc/pki/ca.pem
+
+# Ask about a serial with no certificate at hand
+hoike query --url http://localhost:2560 --serial 0A1B2C --issuer /etc/pki/ca.pem
 
 # Query with post-quantum preference
 hoike query \
   --url http://localhost:2560 \
-  --serial 0A1B2C \
-  --issuer-name-b64 "..." \
-  --issuer-key-b64 "..." \
+  --cert /etc/pki/leaf.pem \
+  --issuer /etc/pki/ca.pem \
   --prefer ml-dsa-87
+```
+
+```text
+Sending OCSP request to http://localhost:2560
+  Serial:    28AB08A357ADD0AAF564525D12DB54DA740A4788
+  Issuer name hash (SHA-256): 0df513e0fb8843980f1bc3e3259a6720da9e74f77d172e880e26e4d86666bf86
+  Issuer key hash  (SHA-256): f84b96e80da5aad9ae56c006606c4c8f8bf5136104f89be54284549fe5f7094e
+  Request:   115 bytes
+
+── Response ──
+  HTTP status: 200 OK
+  Body size:   436 bytes
+  OCSP status: Successful
+  Algorithm:   ecdsa-p256-sha256
+  Signature:   71 bytes
+  Responses:   2
+    [0] Status: GOOD
+    [1] Status: GOOD
 ```

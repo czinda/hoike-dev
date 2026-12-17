@@ -10,20 +10,23 @@ label          = "enterprise-ca"
 responder_cert = "/etc/hoike/ocsp-responder.pem"
 
 [ca.key_rotation]
-renew_before_days    = 7
-check_interval_hours = 1
-rotation_command     = "/usr/local/bin/renew-ocsp-cert.sh"
+renew_before_days = 7
+rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh enterprise-ca /etc/hoike/ocsp-responder.pem"
 ```
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `renew_before_days` | integer | `7` | Days before cert expiry to trigger the renewal warning and rotation command |
-| `check_interval_hours` | integer | `1` | Hours between rotation status checks |
+| `check_interval_hours` | integer | `1` | **Not used in 0.3.0.** The key is accepted by the parser and read by nothing; setting it changes no behaviour. See below. |
 | `rotation_command` | string | — | Shell command to execute when renewal is needed |
 
 ## How it works
 
-At each signer batch interval, hoike:
+The responder certificate is checked once before startup and again before every generation pass. There is no separate timer: the check cadence is `batch_interval` (default one hour), and the 7-day `renew_before_days` default applies even with no `[ca.key_rotation]` block.
+
+> **`check_interval_hours` is a dead setting.** An operator who sets `check_interval_hours = 1` against a `batch_interval` of 86400 gets a daily check and no warning that the setting did nothing. This is a known open defect; until it is either wired up or rejected, plan around `batch_interval`.
+
+At each check, hoike:
 
 1. Parses the `responder_cert` to extract `notBefore` and `notAfter`
 2. Computes `expires_in_secs = notAfter - now`
@@ -33,11 +36,13 @@ At each signer batch interval, hoike:
 |--------|-----------|--------|
 | **Ok** | `expires_in_secs > renew_before_days * 86400` | Log info: "OCSP signing certificate valid" |
 | **RenewSoon** | `0 < expires_in_secs <= renew_before_days * 86400` | Log warning + execute `rotation_command` |
-| **Expired** | `expires_in_secs <= 0` | Log error: "OCSP signing certificate has EXPIRED" |
+| **Expired** | `expires_in_secs <= 0` | Log error: "OCSP signing certificate has EXPIRED" + execute `rotation_command` |
+
+After the check — and after the rotation command, if one ran — the signer re-reads the certificate. If it is still outside its validity window the generation pass is refused (`responder certificate is not currently valid after renewal check`) rather than producing responses nobody will trust. The symptoms are a signer that fails every pass, an epoch that stops advancing (the `HoikeEpochNotAdvancing` alert) and an [outage budget](./operations.md#1-the-one-number-the-signer-outage-budget) that starts to drain.
 
 ## Rotation command
 
-The `rotation_command` is executed via `sh -c` when the certificate enters the `RenewSoon` window. It receives the CA label as context in the log. Typical implementations:
+The `rotation_command` is executed via `sh -c` whenever a check finds the certificate in the `RenewSoon` window or already expired — so it runs on every pass until renewal succeeds, and should be idempotent. hoike passes it **no arguments and no extra environment** — the CA label appears only in hoike's own log line — so write whatever the script needs into the command string, as the example above does. hoike monitors and invokes; it does not itself obtain a certificate. Under the shipped systemd units the command runs inside the signer's sandbox. Typical implementations:
 
 - Request a new certificate from the CA via EST or CMP
 - Trigger a certmonger renewal
@@ -63,3 +68,10 @@ The OCSP signing certificate must:
 - Include `id-pkix-ocsp-nocheck` extension (recommended)
 
 hoike validates these properties and logs warnings when they are missing. Use `hoike check` to verify certificate configuration before deployment.
+
+## Rotating in practice
+
+- **OCSP signing key.** Install the new key and responder certificate, then produce a generation. Responses already published stay valid until their `nextUpdate` — relying parties validate them against the responder certificate embedded in each response, not against the key you hold now. Keep the old certificate's validity overlapping the outage budget.
+- **Seal key.** Add the new seal certificate to every edge's `seal_signer_pins` **before** the signer starts using the new key, and confirm with `hoike check` on each edge. Remove the old pin only when no edge is serving a bundle sealed with it. The reverse order fails admission on every edge at once.
+
+The [Operations Runbook](./operations.md#11-key-and-certificate-rotation) covers both procedures.

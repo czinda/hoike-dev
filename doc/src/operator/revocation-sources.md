@@ -19,9 +19,13 @@ path        = "/var/lib/hoike/crl/enterprise-ca.crl"   # DER or PEM
 issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"      # required
 ```
 
+> **hoike does not fetch CRLs.** `path` is a local file; nothing in hoike downloads from a CRL distribution point, and there is no HTTP source type. Something you operate — a timer, the CA's publisher, a transfer job — must place each new CRL at `path` (write to a temporary name and rename, so the signer never reads a partial file). A CRL that stops arriving is not an error until its `nextUpdate` passes; then generations stop and bundles age out. Alert on bundle age ([Monitoring and Alerting](monitoring.md)).
+
 `issuer_cert` is **trusted configuration**, not a certificate discovered alongside the CRL. Its subject and public key must match the CA identity the bundle is scoped to; a mismatch is a configuration error. The standalone `hoike sign` command takes the same certificate through `--issuer`.
 
 ### Verification profile
+
+The table describes the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) widens the signature row: CRLs signed with ECDSA P-384 or P-521 and with RSASSA-PSS are accepted — see [Signature Algorithms and Crypto Policy](crypto-policy.md#verification).
 
 | Check | Behaviour |
 |-------|-----------|

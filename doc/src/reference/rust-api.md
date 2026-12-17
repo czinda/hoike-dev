@@ -1,7 +1,10 @@
 # Rust API Reference
 
 Full rustdoc-generated API documentation is available at
-[/api/](/api/).
+[/api/](/api/). It is generated from the **0.3.0** release commit
+(`97d6b50`) with cargo's default features, so items behind `tls`,
+`metrics`, `pkcs11`, `dogtag-sync` and the SQL mirror backends are not
+shown.
 
 This page provides a high-level map of the six crates and their public
 API surface to help you find what you need.

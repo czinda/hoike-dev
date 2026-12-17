@@ -1,6 +1,8 @@
 # Testing
 
-hoike has 311 tests on the default build (338 with `--features tls,metrics,pkcs11,dogtag-sync`) across 6 crates covering unit, integration, end-to-end, conformance, seal verification, bundle admission, state locking and installation, ML-DSA, key rotation, and live nonce signing.
+At 0.3.0 hoike has 345 tests on the default build and 394 with `--features tls,metrics,pkcs11,dogtag-sync`, across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
+
+Passing tests establish that the code does what the tests say. They do **not** establish qualification against a live 389 DS, a hardware HSM, or power loss during a state commit — see [Delivery Status](../releases/delivery-status.md).
 
 ## Running all tests
 
@@ -186,13 +188,20 @@ async fn new_conformance_check() {
 
 ## Continuous integration
 
-CI (`.github/workflows/ci.yml` in the repository) runs:
+CI (`.github/workflows/ci.yml` in the repository) runs on every pull
+request against `main`, on every push to `main`, on `v*` tags, and
+monthly for the security audit. Since 0.3.0 **every job below gates a
+pull request** -- before that the audit ran only on a schedule and
+reported `skipped` on each PR.
 
-- **Check and lint** — the web UI is built first (`npm ci`, `tsc --noEmit`,
-  `vite build`) so the all-features clippy gate (which includes the
+- **Check and lint** — the web UI is built first (`npm ci`,
+  `npm audit --audit-level=high`, `tsc --noEmit`, `vite build`) so the all-features clippy gate (which includes the
   `embed-webui` feature) always compiles against a real UI build; then
-  `cargo check --workspace --locked`, a `pkcs11` feature check, all-features
-  clippy with `-D warnings`, and `cargo fmt --check`.
+  `cargo check --workspace --locked`, `pkcs11` checks (workspace and
+  `hoike-sign` on its own), a check of the exact shipped feature set,
+  all-features clippy with `-D warnings`, and `cargo fmt --check`. On a
+  release tag it first refuses to continue unless the tag matches the
+  version in every crate's manifest.
 - **Test matrix** — the default workspace suite runs on stable and nightly
   (nightly is allowed to fail); the stable leg additionally runs the feature
   suite (`--features tls,metrics,pkcs11,dogtag-sync`), the runtime-independent
@@ -204,9 +213,38 @@ CI (`.github/workflows/ci.yml` in the repository) runs:
   macOS, because flock-based writer exclusion, strict state reopen, and
   durable installation behave differently across kernels; both platforms are
   required before release.
-- **Security audit** — `cargo audit` runs against the lockfile on `main` and
-  on a monthly schedule; it is currently green (zero vulnerabilities, one
-  non-fatal unmaintained-crate warning).
+- **Security audit** — `cargo audit --deny unsound --deny yanked` and
+  `cargo deny check` (licence policy, a ban on a second TLS stack,
+  crates.io-only sources) run on every pull request and monthly. Both are
+  green at 0.3.0: zero vulnerabilities, one non-fatal unmaintained-crate
+  warning (`rustls-pemfile`, transitive only).
+- **Release builds** — four targets (`x86_64` and `aarch64` Linux glibc,
+  `x86_64` Linux musl, `aarch64` macOS) built with the shipped feature
+  set. The native builds then run the binary they produced and fail if
+  `hoike check` reports that a config with `metrics_listen` cannot be
+  served -- the symptom of 0.2.0's feature-less release binaries.
+- **Enclave deployment** — `scripts/enclave-smoke.sh` runs the whole
+  air-gapped workflow against a default-feature build: sign offline,
+  transfer, `hoike import`, serve from a management-plane-free `edge` node, query.
+- **Deployment assets** — `promtool check rules` and `promtool test rules`
+  over the shipped alert rules, a PromQL parse of every Grafana panel,
+  `systemd-analyze verify` on the three units, and a ceiling on each
+  unit's `systemd-analyze security` exposure score so the sandboxing
+  cannot quietly regress.
+- **Container smoke and scan** — the image is built once, exercised by
+  `scripts/container-smoke.sh` as its real non-root user, and scanned for
+  high and critical OS-package vulnerabilities.
 
-CI also builds release binaries for four targets, publishes a container
-image to GHCR, and cuts releases on `v*` tags.
+**The image that is published is the image that was tested.** The
+container job saves the exact image it exercised; the publish job loads
+that artifact and pushes it, and it runs only after every other job has
+passed. Releases are cut on `v*` tags after the image is published: four
+archives plus SHA-256 checksums. See
+[Release Artifacts](../releases/artifacts.md).
+
+Not covered by CI: a live 389 DS, a hardware HSM, power-loss behaviour,
+the RPM spec (never built), and the web UI beyond type-checking. Two
+further checks are merged to `main` for the release after 0.3.0
+([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)) and are not part of
+0.3.0: a glibc-floor gate on the `-gnu` archives and a
+third-party-licence inventory check.

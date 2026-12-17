@@ -13,12 +13,25 @@ rules, and licensing requirements for contributing to hoike.
 3. **Make your changes** following the guidelines below
 4. **Run the full check suite** before committing:
    ```sh
-   cargo fmt --check
-   cargo clippy --workspace
-   cargo test --workspace
+   cargo fmt --all -- --check
+   cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+   cargo test --workspace --locked
+   cargo test --workspace --locked --features tls,metrics,pkcs11,dogtag-sync
+   ```
+   All-features clippy needs a built web UI (`cd webui && npm ci && npm run build`)
+   because `embed-webui` compiles `webui/dist/` in. If you touched
+   `Cargo.toml` or `Cargo.lock`, also run the two supply-chain gates CI
+   enforces on every pull request:
+   ```sh
+   cargo audit --deny unsound --deny yanked
+   cargo deny check
    ```
 5. **Commit** with a clear message (see [Commit messages](#commit-messages))
-6. **Open a pull request** against `main`
+6. **Record notable changes** under `## [Unreleased]` in `CHANGELOG.md`
+   (Keep a Changelog format). Its status words describe implementation,
+   never production qualification or certification
+7. **Open a pull request** against `main`. Every CI job gates the pull
+   request; see [Testing](./testing.md#continuous-integration)
 
 ## Code style
 
@@ -85,9 +98,11 @@ If you need async I/O for bundle operations, put it in `hoike-core` or
 ### Dependency flow is strictly downward
 
 ```
-hoike-cli -> hoike-server -> hoike-core -> ahu
+hoike-cli -> hoike-server -> hoike-sign -> hoike-core -> ahu
+                          -> hoike-core
                           -> hoike-gossip
-          -> hoike-sign   -> hoike-core -> ahu
+          -> hoike-sign
+          -> hoike-gossip
 ```
 
 No crate may depend on a crate above it in this graph. Specifically:
@@ -95,17 +110,22 @@ No crate may depend on a crate above it in this graph. Specifically:
 - `ahu` depends on nothing in the hoike workspace
 - `hoike-core` depends only on `ahu`
 - `hoike-sign` depends on `ahu` and `hoike-core`
-- `hoike-server` depends on `hoike-core` and `hoike-gossip`
+- `hoike-server` depends on `ahu`, `hoike-core`, `hoike-sign` and `hoike-gossip`
 - `hoike-gossip` depends on nothing in the hoike workspace (uses foca)
-- `hoike-cli` depends on `hoike-server` and `hoike-sign`
+- `hoike-cli` depends on all of the above
 
-### No signing at request time
+### No signing on the edge path
 
-The edge path (hoike-server) must never perform cryptographic signing
-operations. It reads pre-signed bytes from the loaded in-memory bundle and
-writes
-them directly to the response. If you find yourself importing signing
-functions into hoike-server, the design is wrong.
+Serving a pre-signed response must never perform a cryptographic signing
+operation: the handler reads stored bytes from the loaded bundle and
+writes them directly to the response. An `edge` node holds no signing key at all.
+
+`hoike-server` does link `hoike-sign`, for exactly two things that exist
+only on `signer` and `combined` nodes: live-nonce signing
+(`nonce_policy = "live"`) and the on-demand signing endpoint. Neither may
+become reachable in a serving-only mode. If a change makes the pre-signed
+lookup path call into a signer, or gives an edge a reason to load a key,
+the design is wrong.
 
 ## Licensing
 
@@ -143,6 +163,12 @@ with Apache-2.0 and MIT. Common compatible licenses:
 
 GPL, LGPL, MPL-2.0, and AGPL dependencies are **not** compatible with
 `ahu`. They may be used in the GPL-licensed crates.
+
+Since 0.3.0 this is enforced, not just documented: `deny.toml` holds the
+licence allow-list, bans `openssl`, `openssl-sys` and `native-tls` (all
+TLS runs on rustls over aws-lc-rs -- a second TLS stack is a second
+crypto boundary), and refuses any registry other than crates.io or any
+git source. `cargo deny check` fails the pull request otherwise.
 
 ## Commit messages
 
@@ -211,9 +237,11 @@ assistance.
 
 Before submitting a PR, verify:
 
-- [ ] `cargo fmt --check` passes
-- [ ] `cargo clippy --workspace` has no warnings
-- [ ] `cargo test --workspace` passes (the full workspace test suite)
+- [ ] `cargo fmt --all -- --check` passes
+- [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings` has no warnings
+- [ ] `cargo test --workspace` passes, with and without `--features tls,metrics,pkcs11,dogtag-sync`
+- [ ] `cargo audit` and `cargo deny check` pass if dependencies changed
+- [ ] `CHANGELOG.md` has an entry under `[Unreleased]` for notable changes
 - [ ] `cargo doc --workspace --no-deps` builds without warnings
 - [ ] New public APIs have doc comments
 - [ ] New behavior has test coverage
@@ -226,8 +254,11 @@ Before submitting a PR, verify:
 File issues on the [GitHub issue tracker](https://github.com/czinda/hoike/issues).
 Include:
 
-- hoike version (the release tag or source commit you built from; a
-  `--version` flag is not implemented yet)
+- hoike version (`hoike --version`; for a source build, the commit too)
+- How it was installed: release archive (which target), container image
+  (tag or digest), or source build (which features)
+- The `bundle_id` and epoch of the bundle involved, from `hoike check` or
+  `ahu inspect`, when the report concerns a bundle
 - Rust version (`rustc --version`)
 - Operating system
 - Steps to reproduce

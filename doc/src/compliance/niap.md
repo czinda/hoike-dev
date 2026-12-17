@@ -20,7 +20,8 @@ The Security Target package ships one ST per document: [hoike-st-app-pp-v1.4.md]
 - **Trusted path for administration.** Dedicated TLS listener with optional mutual TLS; TLS 1.2 and 1.3 only.
 - **Trusted channels between components.** HTTPS-only nonce forwarding without redirects; LDAPS or StartTLS-before-bind for directory synchronization; Ed25519-signed gossip broadcasts with named-origin authorization.
 - **Roles and management functions.** Administrator, Operator, and Viewer roles enforced per route.
-- **Third-party library inventory.** Locked dependency set, `cargo audit` in CI; the audit reports zero vulnerabilities at the current lockfile (the October 2026 RustSec advisory batch was remediated; one non-fatal warning remains — `rustls-pemfile` unmaintained).
+- **Third-party library inventory.** Locked dependency set; `cargo audit` and `cargo deny` both gate every pull request since 0.3.0 (advisories, licence policy, a ban on a second TLS stack, crates.io-only sources). The audit reports zero vulnerabilities at the 0.3.0 lockfile; one non-fatal warning remains — `rustls-pemfile` is unmaintained and is now only a transitive dependency of `axum-server`, no longer used by first-party code.
+- **Version identification.** `hoike --version` and `ahu --version` report the release (`0.3.0`); every bundle generation carries a unique `bundle_id` that appears in `hoike check`, the admin API and the audit log.
 - **No default credentials, no PII collection, bounded inputs.**
 
 ## What is open
@@ -31,8 +32,7 @@ The Security Target package ships one ST per document: [hoike-st-app-pp-v1.4.md]
 | Key protection (FPT_SKP, FCS_STO) | No zeroization; secrets may be inline in TOML | `zeroize`; file or environment indirection only |
 | Audit (FAU_GEN.2) | Events do not carry the operator identity; logins not audited | Next release |
 | Identification and authentication (FIA) | No lockout, no complexity policy, no re-authentication for privileged actions | Next release |
-| Trusted update (FPT_TUD) | Releases and images are checksummed, not signed | Signed releases with published verification steps |
-| Version identification (FPT_IDV) | `hoike --version` not implemented | Next release |
+| Trusted update (FPT_TUD) | Release archives carry SHA-256 checksums and the image is addressable by digest, but neither is signed and no SBOM or provenance attestation is published; see [Release Artifacts](../releases/artifacts.md) | Signed releases with published verification steps |
 | Self-test (FPT_TST) | No cryptographic self-test at startup | Inherited from the host module's power-on self-test plus a `hoike check --fips` known-answer run |
 | TLS ciphersuite selection | Provider defaults, not an explicit approved list | Explicit allow-list under the host crypto policy; `hoike check --tls` conformance test |
 | Certificate validation for TLS peers (FIA_X509) | No revocation checking for forward-proxy or LDAPS peers | Reuse the signer's CRL configuration |

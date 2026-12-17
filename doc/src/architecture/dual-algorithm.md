@@ -69,4 +69,4 @@ Dual-algorithm bundles are roughly 2x the size of single-algorithm bundles, sinc
 | ML-DSA-87 only | ~5 KB | ~5.1 GB |
 | Dual (ECDSA + ML-DSA-87) | ~5.5 KB | ~5.6 GB |
 
-Delta distribution mitigates the size increase for steady-state operation.
+The ahu format's delta bundles are designed to mitigate this for steady-state operation, but hoike does not generate deltas today -- every generation is a full bundle, so plan transfer and storage for the full sizes above. See [Delivery Status](../releases/delivery-status.md).

@@ -104,6 +104,13 @@ population.
 
 ### 3. Delta distribution
 
+> **Not available in hoike today.** The ahu format defines delta bundles
+> and `ahu apply` materializes them, but no hoike signer generates one:
+> as of 0.3.0 every generation is a full bundle. The figures below are
+> what the format makes possible, not what a deployment gets. Size PQ
+> deployments for full-bundle transfer until delta generation ships
+> ([Delivery Status](../releases/delivery-status.md)).
+
 For a stable certificate population, most entries do not change between
 generations. Delta bundles contain only the additions, modifications, and
 removals since the base epoch.
@@ -116,7 +123,7 @@ removals since the base epoch.
 | Full bundle | ~47.7 GB | ~90.6 GB |
 | Delta (0.1% churn) | ~48 MB | ~91 MB |
 
-Delta distribution reduces bandwidth by 1000x for stable populations.
+Delta distribution would reduce bandwidth by 1000x for stable populations.
 See [ahu Bundle Format -- Delta Bundles](../architecture/ahu-format.md#delta-bundles)
 for the delta format specification.
 
@@ -155,7 +162,7 @@ FIPS 140-3 validation targeted for Q2 2027.
 | CNSA 2.0 compliance | ML-DSA-65 or ML-DSA-87 | NSA CNSA 2.0 requires NIST Level 3+ |
 | Hybrid transition | ECDSA P-256 + ML-DSA-65 (dual-algorithm) | Supported via `--dual-alg` — one bundle, both algorithms |
 | PQ-only, size-constrained | ML-DSA-44 with CA-direct | Smallest PQ option |
-| Maximum security | ML-DSA-87 with CA-direct + deltas | Full PQ security with size mitigation |
+| Maximum security | ML-DSA-87 with CA-direct | Full PQ security; CA-direct is the size mitigation available today (deltas are not generated yet) |
 
 ## Dual-algorithm bundles
 

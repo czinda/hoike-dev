@@ -23,7 +23,7 @@ Top-level server settings that control the process mode, listener, and request l
 | `max_request` | integer | `8192` | Maximum OCSP request body size in bytes. Protects against oversized or malformed requests. |
 | `admin_listen` | string | — | Dedicated listener for the admin API and web UI, e.g. `"127.0.0.1:2561"`. When unset the admin API rides `listen` for backward compatibility and `hoike check` warns. See [TLS and Mutual TLS](tls.md). |
 | `admin_tls` | table | — | `{ cert, key, client_ca }` for the admin listener. Requires a build with `--features tls` **and** `admin_listen` set; startup fails otherwise. `client_ca` enables mutual TLS. |
-| `metrics_listen` | string | — | Dedicated listener for Prometheus `/metrics`, e.g. `"127.0.0.1:9184"`. Requires `--features metrics` to expose data; otherwise returns 503. |
+| `metrics_listen` | string | — | Dedicated listener for Prometheus `/metrics`, e.g. `"127.0.0.1:9184"`. Requires a binary built with `--features metrics` (every release archive and the container image have it). Since 0.3.0, setting it in a build without the feature is a configuration error at startup and under `hoike check`; earlier releases bound the port and answered every scrape with HTTP 503. See [Monitoring and Alerting](monitoring.md). |
 | `metrics_tls` | table | — | `{ cert, key, client_ca }` for the metrics listener. Requires `--features tls` and `metrics_listen`. |
 | `admin` | table | — | Operator accounts and session settings; see [`[server.admin]`](#serveradmin). |
 | `webui` | table | — | `{ static_dir }` to serve the web UI from a directory instead of the embedded build (`--features embed-webui`). Omit to disable the UI. |
@@ -65,13 +65,28 @@ There are no built-in accounts. See [Admin API and RBAC](../security/admin-api.m
 
 `mode` determines which code paths are active:
 
-- **`signer`** — reads revocation sources, produces ahu bundles, does **not** serve OCSP queries.
+- **`signer`** — reads revocation sources and produces ahu bundles. It still answers OCSP on `listen` (edges relay nonce-bearing requests to it), but is not meant to face relying parties.
 - **`edge`** — serves pre-signed responses from bundles, holds **no** private keys.
 - **`combined`** — runs both signer and edge in one process.
+
+> **An unrecognised `mode` is not rejected.** Only the exact strings `signer` and `combined` turn signing on; every other value — including a typo such as `"signr"` — passes validation (`hoike check` prints `Config: OK` and echoes the string back as `Mode:`) and runs as a serving-only node that never produces a bundle. Read the `Mode:` line of `hoike check` after every config change. Verified against 0.3.0; tracked under [Delivery Status](../releases/delivery-status.md#open-defects).
+
+"Enclave" is not a fourth mode: an [air-gapped](air-gap.md) node is `mode = "edge"` with no management listeners configured.
 
 hoike validates mode-specific constraints at startup. `signer` and `combined` require every `[[ca]]` to have both a `source` and a `signing_key`. `nonce_policy = "live"` is only meaningful where a signing key is present.
 
 ---
+
+## `[crypto]` (0.3.1)
+
+Not in the 0.3.0 release: the 0.3.0 parser rejects an unknown `[crypto]`
+section. In 0.3.1 (merged to `main`, not yet tagged) an optional `[crypto]`
+section restricts which signature algorithms, key sizes and curves a signer
+may use — profiles `compatibility` (default), `enterprise`, `high-assurance`,
+`cnsa-1.0`, `pqc-only` and `cnsa-2.0`, with `minimum_rsa_bits`,
+`allowed_curves` and `allow_sha1_certid` overrides. 0.3.1 also adds `key_id`
+and `session_pool_size` to a PKCS#11 `[ca.signing_key]`. All of it is on
+[Signature Algorithms and Crypto Policy](crypto-policy.md).
 
 ## `[storage]`
 
@@ -80,7 +95,7 @@ Paths and limits for bundle storage and persistent state.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `bundle_dir` | string | **required** | Directory where ahu bundles are stored. The signer writes here; the edge reads from here. |
-| `state_db` | string | `"/var/lib/hoike/state"` | Path to the persistent state database. Stores epoch high-water marks for anti-rollback protection. **This path must survive restarts** — losing it resets rollback protection. See [Anti-Rollback Protection](anti-rollback.md). |
+| `state_db` | string | `"/var/lib/hoike/state"` | Path to the persistent state **directory**: `state.json` (epoch high-water marks, manifest digests, active snapshots), the `.writer.lock`, committed bundle snapshots under `generations/` and, on a directory-backed signer, the issuance mirror under `mirror/`. **It must survive restarts**, must be an absolute path in production, must not be shared between hosts, and must not be nested with `bundle_dir` — `hoike init-state` refuses a directory that already contains anything. See [Anti-Rollback Protection](anti-rollback.md). |
 | `seal_trust_anchors` | array of strings | — | Paths to DER/PEM CA certificates. A bundle seal is accepted if its signer certificate was **directly issued** by one of these anchors. |
 | `seal_signer_pins` | array of strings | — | Paths to exact seal-signer certificates (PEM or DER). A seal is accepted if its certificate matches one of these byte for byte. |
 | `seal_authorizations` | array of tables | `[]` | `[[storage.seal_authorizations]]` entries with `producer_id`, `issuer_key_hash`, and `signer_sha256` restricting which trusted signer may seal which scope. When any entry exists, every scope needs a matching one. |
@@ -94,7 +109,7 @@ bundle_dir = "/var/lib/hoike/bundles"
 state_db   = "/var/lib/hoike/state"
 ```
 
-> **Operational note:** Back up `state_db` alongside your bundle directory. If `state_db` is lost, the node cannot detect rollback or fork attacks until it re-establishes its high-water marks from a trusted source.
+> **Operational note:** Back up the whole `state_db` directory as one unit and restore it as one unit, to the same absolute path: the marks and the committed snapshots refer to each other. State is never created implicitly — run `hoike init-state` once — and is never reset to recover. The [Operations Runbook](operations.md#8-backup-and-restore) has the procedure.
 
 > **State initialization:** Run `hoike init-state --config /path/to/hoike.toml` once to bootstrap the state directory **before** the first `hoike serve`. `serve` never creates state implicitly, and only one writer process may hold a given state directory at a time (enforced with an OS lock held for the process lifetime).
 
@@ -197,7 +212,7 @@ type = "demo"
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `sig_alg` | string | `"ecdsa-p256"` | Signature algorithm: `"ecdsa-p256"`, `"ml-dsa-44"`, `"ml-dsa-65"`, or `"ml-dsa-87"`. Any other value is a startup error. `nonce_policy = "live"` is not yet supported with ML-DSA. |
+| `sig_alg` | string | `"ecdsa-p256"` | Signature algorithm: `"ecdsa-p256"`, `"ml-dsa-44"`, `"ml-dsa-65"`, or `"ml-dsa-87"`. Any other value is a startup error. `nonce_policy = "live"` is not yet supported with ML-DSA. **0.3.1 (on `main`, not yet tagged)** adds `ecdsa-p384`, `ecdsa-p521`, `rsa-pkcs1-sha256\|384\|512` and `rsa-pss-sha256\|384\|512`, and live signing for every algorithm — see [Signature Algorithms and Crypto Policy](crypto-policy.md). |
 | `responder_cert` | string | — | Path to the delegated OCSP signing certificate (DER or PEM). Embedded in each `BasicOCSPResponse.certs` per RFC 9919 §3.2.2. When set, `ResponderID` uses the cert's SPKI key hash. |
 | `seal_key` | string | — | Path to the CMS bundle-seal signing key (PKCS#8 PEM/DER for file keys). **Paired with `seal_cert`**: the pair is mandatory for production (file or PKCS#11) signing keys and must be cryptographically distinct from the OCSP signing key — a domain-separated separation proof is enforced, so pointing both at the same key via different paths or symlinks is rejected. Demo signing may omit both (a distinct ephemeral pair is generated); configuring exactly one of the two is always an error. See [Seal Trust Policy](seal-trust.md). |
 | `seal_cert` | string | — | Path to the seal signer's certificate (PEM or DER). Required together with `seal_key`. The key/cert pair is proven with a real CMS preflight seal on every load, so a mismatched or expired replacement fails closed before publication. |
@@ -225,7 +240,7 @@ All timing keys are **integer seconds**, matching `session_ttl_secs`.
 |-----|------|---------|-------------|
 | `validity_secs` | integer | `86400` | Response validity window (`nextUpdate − thisUpdate`), in seconds. Determines how long a cached response remains valid. |
 | `batch_interval` | integer | `3600` | How often (seconds) the signer produces a new batch. The **signer outage budget** is roughly `validity_secs − batch_interval`: if the signer is down longer, edges begin serving expired responses. |
-| `jitter_secs` | integer | `7200` | Upper bound of randomized jitter added to `nextUpdate` so a fleet's responses do not all expire simultaneously (thundering-herd avoidance). Bounded by the source's own `nextUpdate`. |
+| `jitter_secs` | integer | `7200` | Upper bound of the per-certificate jitter (deterministic, derived from a hash of the serial) added to `nextUpdate` so a fleet's responses do not all expire simultaneously (thundering-herd avoidance). Bounded by the source's own `nextUpdate`. |
 | `max_age_fraction` | float | `0.5` | Fraction of a response's validity window advertised as the edge's HTTP `Cache-Control: max-age`. Must be in the range `(0, 1]`; any other value is a startup error. |
 | `urgent_revocation` | boolean | `true` | When `true`, the signer produces an off-cycle bundle **immediately** on detecting a newly revoked certificate, instead of waiting for the next `batch_interval`. The off-cycle run emits a `signer_generation` audit event with `trigger = "urgent"`. |
 | `archive_cutoff_secs` | integer | `0` (disabled) | Drop entries for certificates that expired more than this many seconds ago, bounding bundle size. **Requires per-certificate `notAfter`, which only the 389 DS syncrepl source supplies — it is a no-op for CRL sources**, and `hoike check` warns if you set it on a CRL-backed CA. Entries with unknown expiry are never dropped, so a revoked certificate can never silently degrade to "unknown". |
@@ -284,7 +299,7 @@ mirror_backend    = "sqlite"
 | `bind_password_env` | string | Env var containing the bind password. |
 | `cookie_path` | string | Path to the pre-mirror JSON checkpoint, consulted once at first mirror open for migration (default: `state_db`-relative). Ignored after import. |
 | `filter` | string | LDAP filter (default `(objectClass=certificateRecord)`). |
-| `tls` | string | `"ldaps"`, `"starttls"`, or `"none"` (default, for backward compatibility). Use `ldaps` or `starttls` in production; StartTLS upgrades before the bind. |
+| `tls` | string | `"ldaps"`, `"starttls"`, or `"none"`. **The default is `"none"`** (kept for backward compatibility), which sends the bind DN and password and every certificate record **in cleartext**. Set `ldaps` or `starttls` explicitly in production; StartTLS upgrades before the bind. `hoike check` reports the effective posture under the trusted-channel section. |
 | `ca_cert` | string | PEM CA bundle used to validate the directory server's certificate instead of the system roots. |
 | `feed` | string | Change feed: `"changelog"` (default), `"timestamp"`, `"syncrepl"`, or `"fullpoll"`. See [Revocation Sources](revocation-sources.md). |
 | `reconcile_secs` | integer | Full-poll reconciliation bound. Required for `completeness = "authoritative-complete"` on the `timestamp` feed, whose delete visibility depends on it; accepted but unused by the other feeds in this build. |
@@ -298,14 +313,13 @@ This source synchronizes the certificate repository into the signer's [issuance 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `key_rotation.renew_before_days` | integer | `7` | Days before cert expiry to trigger a rotation warning. |
-| `key_rotation.check_interval_hours` | integer | `1` | Hours between rotation checks. |
-| `key_rotation.rotation_command` | string | — | Shell command to execute when rotation is needed. Receives the CA label and cert path as arguments. |
+| `key_rotation.check_interval_hours` | integer | `1` | **Parsed but not used in 0.3.0** — setting it changes nothing. The certificate is checked before startup and before every generation pass, so the effective cadence is `batch_interval`. |
+| `key_rotation.rotation_command` | string | — | Shell command to execute when rotation is needed. Run as `sh -c "<command>"` with no arguments added — write the CA label, paths and anything else the script needs into the command string. |
 
 ```toml
 [ca.key_rotation]
-renew_before_days    = 7
-check_interval_hours = 1
-rotation_command     = "/usr/local/bin/renew-ocsp-cert.sh"
+renew_before_days = 7
+rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh"
 ```
 
 ### Full example (signer with HSM)
@@ -353,6 +367,7 @@ hoike validates the configuration at startup (and under `hoike check`) and exits
 | `admin_tls` or `metrics_tls` set on a binary built without `--features tls` | *TLS configured but this binary was built without the tls feature* |
 | `admin_tls` set without `admin_listen` | *admin_tls requires admin_listen; refusing plaintext management fallback* |
 | `metrics_tls` set without `metrics_listen` | *metrics_tls requires metrics_listen* |
+| `metrics_listen` set on a binary built without `--features metrics` (since 0.3.0) | *metrics_listen configured but this binary was built without the metrics feature …* |
 | `gossip.enabled` with a non-empty `peer_keys` | *replace gossip.peer_keys with peer_identities …* |
 | Invalid `gossip.auth_mode` | *gossip.auth_mode must be "required" or "permissive" …* |
 | `gossip` enabled with `auth_mode = "required"` but no `identity_key` | *gossip auth_mode "required" needs gossip.identity_key …* |
@@ -435,17 +450,20 @@ issuer_cert = "/etc/hoike/trust/partner-ca.crt"
 
 ## Environment variables
 
-hoike reads exactly two config-named values from the environment, both secrets that should not be written to the config file:
+hoike reads exactly three config-named values from the environment, all secrets that should not be written to the config file:
 
 | Config key | Environment variable |
 |------------|---------------------|
 | `signing_key.pin_env` | the variable it names, holding the HSM PIN |
 | `source.bind_password_env` | the variable it names, holding the directory bind password |
+| `source.mirror_dsn_env` | the variable it names, holding the SQL mirror DSN (non-SQLite backends only) |
+
+Under the shipped systemd units these go in the optional environment file (`/etc/hoike/signer.env` or `/etc/hoike/hoike.env`), not on the command line.
 
 Serving nodes also honor one process-level environment variable:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `HOIKE_RELOAD_INTERVAL_SECS` | `15` | Seconds between hot-reload polls of the bundle directory on edge/enclave nodes. See [Edge Mode](edge.md#hot-reload). |
+| `HOIKE_RELOAD_INTERVAL_SECS` | `15` | Seconds between hot-reload polls of the bundle directory on serving-only (`edge`) nodes. See [Edge Mode](edge.md#hot-reload). |
 
 No other configuration key can be set or overridden from the environment. For per-instance settings in containers, template the config file or mount an instance-specific `hoike.toml`.
