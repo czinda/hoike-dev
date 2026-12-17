@@ -133,14 +133,94 @@ policy = "enterprise"           # default: "compatibility"
 # allow_sha1_certid = false     # then use certid_compat = "sha256"
 ```
 
-| Profile | RSA minimum | Curves | ML-DSA | Signature digests |
-|---|---|---|---|---|
-| `compatibility` (default) | 2048 | P-256, P-384, P-521 | 44, 65, 87 | SHA-256/384/512 |
-| `enterprise` | 3072 | P-256, P-384, P-521 | 44, 65, 87 | SHA-256/384/512 |
-| `high-assurance` | 4096 | P-384, P-521 | 44, 65, 87 | SHA-384/512 |
-| `cnsa-1.0` | 3072 | P-384 | — | SHA-384 |
-| `pqc-only` | disabled | — | 44, 65, 87 | — |
-| `cnsa-2.0` | disabled | — | 87 | — |
+The default is `compatibility`, so a configuration with no `[crypto]` section
+behaves as before. Six profiles are built in:
+
+| Profile | RSA minimum | ECDSA curves | ML-DSA | Signature digests | SHA-1 CertIDs |
+|---|---|---|---|---|---|
+| `compatibility` (default) | 2048 | P-256, P-384, P-521 | 44, 65, 87 | SHA-256/384/512 | allowed |
+| `enterprise` | 3072 | P-256, P-384, P-521 | 44, 65, 87 | SHA-256/384/512 | allowed |
+| `high-assurance` | 4096 | P-384, P-521 | 44, 65, 87 | SHA-384/512 | allowed |
+| `cnsa-1.0` | 3072 | P-384 | — | SHA-384 | **off** |
+| `pqc-only` | RSA disabled | — | 44, 65, 87 | — | allowed |
+| `cnsa-2.0` | RSA disabled | — | 87 | — | **off** |
+
+Whenever a profile allows RSA, it allows both PKCS#1 v1.5 and RSASSA-PSS.
+Every ECDSA `sig_alg` fixes its digest: `ecdsa-p256` signs with SHA-256,
+`ecdsa-p384` with SHA-384 and `ecdsa-p521` with SHA-512. Combining the table
+with that gives the `sig_alg` values each profile accepts:
+
+| Profile | Accepted `sig_alg` values |
+|---|---|
+| `compatibility` | all fifteen: `ecdsa-p256`, `ecdsa-p384`, `ecdsa-p521`, `rsa-pkcs1-sha256/384/512`, `rsa-pss-sha256/384/512`, `ml-dsa-44/65/87` |
+| `enterprise` | the same as `compatibility`, with RSA keys of at least 3072 bits |
+| `high-assurance` | `ecdsa-p384`, `ecdsa-p521`, `rsa-pkcs1-sha384/512` and `rsa-pss-sha384/512` (RSA 4096+), `ml-dsa-44/65/87`. No `ecdsa-p256` and no `-sha256` RSA. |
+| `cnsa-1.0` | `ecdsa-p384`, `rsa-pkcs1-sha384` and `rsa-pss-sha384` (RSA 3072+). No ML-DSA. Needs `certid_compat = "sha256"`. |
+| `pqc-only` | `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` |
+| `cnsa-2.0` | `ml-dsa-87` only. Needs `certid_compat = "sha256"`. |
+
+### Choosing a profile
+
+- **`compatibility`**: the default. It accepts everything a pre-0.3.1
+  configuration could express, plus 2048-bit RSA and above. Use it while you
+  migrate, or where 2048-bit RSA relying parties have to be served.
+- **`enterprise`**: the same algorithms, with 2048-bit RSA ruled out. It
+  suits most private PKIs that sign with RSA 3072 or 4096, or with any ECDSA
+  curve.
+- **`high-assurance`**: drops everything SHA-256-based (P-256 and the `-sha256`
+  RSA variants) and raises RSA to 4096. ML-DSA stays available alongside.
+- **`cnsa-1.0`**: the CNSA 1.0 classical suite: P-384 or RSA 3072+ with
+  SHA-384 only. It has no post-quantum algorithms and no SHA-1 CertIDs.
+- **`pqc-only`**: ML-DSA only, at any of the three parameter sets. No
+  classical signatures. SHA-1 CertIDs stay allowed for legacy clients.
+- **`cnsa-2.0`**: the CNSA 2.0 signature algorithm, ML-DSA-87, and nothing
+  else, with no SHA-1 CertIDs.
+
+### Overrides
+
+`minimum_rsa_bits`, `allowed_curves` (`"p256"`, `"p384"`, `"p521"`) and
+`allow_sha1_certid` **replace** the profile's value rather than tighten it:
+`enterprise` with `minimum_rsa_bits = 2048` accepts 2048-bit keys again. Errors
+and status output then name the policy `<profile> (customized)`. Two limits
+hold whatever you set:
+
+- `minimum_rsa_bits` cannot re-enable RSA under `pqc-only` or `cnsa-2.0`. The
+  policy is refused and the signer does not start.
+- The digest list is not overridable. Adding `"p256"` to `allowed_curves` under
+  `high-assurance` or `cnsa-1.0` still refuses `ecdsa-p256`, because SHA-256 is
+  not an allowed digest there.
+
+### RSA key sizes
+
+`sig_alg` names only the padding and the digest. The modulus size comes from
+the key itself, and hoike accepts any RSA key from 2048 to 8192 bits. The
+profile sets the floor:
+
+| RSA key | `compatibility` | `enterprise` | `cnsa-1.0` | `high-assurance` | `pqc-only`, `cnsa-2.0` |
+|---|---|---|---|---|---|
+| 2048 | yes | no | no | no | no |
+| 3072 | yes | yes | yes (SHA-384 only) | no | no |
+| 4096 | yes | yes | yes (SHA-384 only) | yes (SHA-384/512) | no |
+| 6144–8192 | yes | yes | yes (SHA-384 only) | yes (SHA-384/512) | no |
+
+The size is checked against the key's actual public half. On PKCS#11, that is
+the public key bound by the on-token self-test, so an undersized key on a
+token is refused just like an undersized file key. Size by size, the tests
+cover:
+
+| RSA key | File key | PKCS#11 (SoftHSM2) |
+|---|---|---|
+| 2048 | OpenSSL interop: `rsa-pkcs1-sha256`, `rsa-pkcs1-sha512`, `rsa-pss-sha256` | Both paddings, signed on the token, verified by hoike and OpenSSL |
+| 3072 | OpenSSL interop: `rsa-pkcs1-sha384`, `rsa-pss-sha384`. Also run by hand with `hoike sign`. | Not tested |
+| 4096 | OpenSSL interop: `rsa-pss-sha512` | Not tested |
+| above 4096 | Not tested | Not tested |
+
+The policy tests also check each profile's boundary sizes (2048, 3072 and
+4096). 3072- and 4096-bit keys on a token use the same signing code as
+2048-bit ones but have not been run against SoftHSM2, and no vendor HSM has
+been tested at any size. If you sign on a hardware token at 3072 or 4096
+bits, run `hoike check` against it before relying on it: the startup probe
+makes a real signature with that key.
 
 The policy is checked on every signing pass, for every key backend, before a
 key is used. A violation stops the signer rather than degrading it:
@@ -161,7 +241,9 @@ policy 'cnsa-2.0' forbids sha256 in ecdsa-with-sha256 signatures
 > `hoike check` with exit 0 and then fails when `hoike serve` runs its first
 > signing pass — the signer does not start. Measured on a build of `main`:
 > `policy = "cnsa-2.0"` with an `rsa-pss-sha256` file key. Until `check`
-> covers this, start the signer once in staging after changing `[crypto]`. SHA-1 *signatures* are never generated under any profile. SHA-1
+> covers this, start the signer once in staging after changing `[crypto]`.
+
+SHA-1 *signatures* are never generated under any profile. SHA-1
 *CertIDs* are a separate switch; `cnsa-1.0` and `cnsa-2.0` turn them off, so
 those profiles need `certid_compat = "sha256"`.
 
