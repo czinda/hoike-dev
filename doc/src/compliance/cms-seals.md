@@ -20,14 +20,18 @@ The CMS `SignedData` covers the SHA-256 digest of the manifest bytes. The `Signe
 
 ## Supported seal algorithms
 
-| Algorithm | Key type | Signing mode |
-|-----------|----------|--------------|
-| ECDSA P-256 | PKCS#8 PEM/DER | Prehash (SHA-256 then sign) |
-| ML-DSA-44 | PKCS#8 PEM/DER | Full-message (sign raw attrs DER) |
-| ML-DSA-65 | PKCS#8 PEM/DER | Full-message |
-| ML-DSA-87 | PKCS#8 PEM/DER | Full-message |
+| Algorithm | Verified by `ahu` | Can be configured as `seal_key` | Signing mode |
+|-----------|---|---|--------------|
+| ECDSA P-256 | yes | yes — PKCS#8 PEM or DER | Prehash (SHA-256 then sign) |
+| ML-DSA-44 | yes | no | Full-message (sign raw attrs DER) |
+| ML-DSA-65 | yes | no | Full-message |
+| ML-DSA-87 | yes | no | Full-message |
 
-The seal key type is auto-detected from the PKCS#8 file's algorithm OID.
+Every seal-key loader — `seal_key` in the configuration, `hoike sign
+--seal-key` and `ahu apply --seal-key` — reads a P-256 key and rejects
+anything else. ML-DSA seals exist in the format and the verifier, and the
+`hoike-sign` library can produce one, but no command or setting does. This
+page previously said the key type was auto-detected; it is not.
 
 ## Configuration
 

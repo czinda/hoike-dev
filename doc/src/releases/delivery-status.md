@@ -100,9 +100,14 @@ Tests exercise the code paths. They do not establish any of the following:
   only. The cert-revocation-lab demonstrates NSS-based clients against a
   hoike deployment, but no client matrix (NSS, Go, Java, Windows CryptoAPI,
   certmonger, .NET) is part of CI or a release gate.
-- **PQC interoperability.** ML-DSA signing and verification are tested
-  against hoike's own implementation. Cross-implementation checks live in
-  the cert-revocation-lab, outside this repository's gates.
+- **PQC interoperability beyond OpenSSL and Kryoptic.** Since 0.3.1 ML-DSA
+  is tested in CI against OpenSSL 3.5 and on a Kryoptic PKCS#11 token (see
+  [Post-Quantum Readiness](../compliance/pqc.md#interoperability-testing)).
+  Not in this repository's gates: Dogtag/RHCS and NSS clients — those checks
+  live in the cert-revocation-lab — and any vendor HSM with ML-DSA.
+- **ML-DSA bundle seals cannot be configured.** Seal keys are P-256 only, so
+  a deployment restricted to ML-DSA for OCSP signing still authenticates its
+  bundles to edges with an ECDSA seal.
 - **Performance at scale.** The [capacity figures](../operator/operations.md#12-capacity)
   are single-host sizing anchors, not a benchmark.
 - **The web UI.** It has no automated tests.
