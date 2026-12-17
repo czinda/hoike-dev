@@ -32,41 +32,64 @@ Add one `[[ca]]` section per CA. Each section is independent — it has its own 
 ```toml
 [[ca]]
 label          = "enterprise-issuing-01"
-source         = { type = "crl", path = "/var/lib/hoike/crls/enterprise.crl" }
-signing        = "ca-direct"
 sig_alg        = "ecdsa-p256"
-responder_id   = "by-key"
 certid_compat  = "dual"
 nonce_policy   = "ignore"
-validity       = "24h"
-batch_interval = "1h"
+validity_secs  = 86400
+batch_interval = 3600
+seal_key       = "/etc/hoike/seal/seal.p8"
+seal_cert      = "/etc/hoike/seal/seal.pem"
+
+[ca.source]
+type        = "crl"
+path        = "/var/lib/hoike/crls/enterprise.crl"
+issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"
+
+[ca.signing_key]           # CA-direct: no responder_cert
+type = "file"
+path = "/etc/hoike/keys/enterprise-ca.p8"
 
 [[ca]]
 label          = "device-ca"
-source         = { type = "crl", path = "/var/lib/hoike/crls/device.crl" }
-signing        = "delegated"
-responder_cert = "/etc/hoike/device-responder.pem"
-responder_key  = "/etc/hoike/device-responder.key"
 sig_alg        = "ecdsa-p384"
-responder_id   = "by-key"
+responder_cert = "/etc/hoike/device-responder.pem"   # delegated responder
 certid_compat  = "sha256"
 nonce_policy   = "ignore"
-validity        = "12h"
-batch_interval  = "30m"
+validity_secs  = 43200
+batch_interval = 1800
+seal_key       = "/etc/hoike/seal/seal.p8"
+seal_cert      = "/etc/hoike/seal/seal.pem"
+
+[ca.source]
+type        = "crl"
+path        = "/var/lib/hoike/crls/device.crl"
+issuer_cert = "/etc/hoike/trust/device-ca.crt"
+
+[ca.signing_key]
+type = "file"
+path = "/etc/hoike/keys/device-responder.p8"   # P-384 key, matching sig_alg
 
 [[ca]]
 label          = "legacy-root"
-source         = { type = "crl", path = "/var/lib/hoike/crls/legacy-root.crl" }
-signing        = "ca-direct"
-sig_alg        = "ecdsa-p256"
-responder_id   = "by-key"
+sig_alg        = "rsa-pkcs1-sha256"
 certid_compat  = "sha1"
 nonce_policy   = "ignore"
-validity       = "48h"
-batch_interval = "4h"
+validity_secs  = 172800
+batch_interval = 14400
+seal_key       = "/etc/hoike/seal/seal.p8"
+seal_cert      = "/etc/hoike/seal/seal.pem"
+
+[ca.source]
+type        = "crl"
+path        = "/var/lib/hoike/crls/legacy-root.crl"
+issuer_cert = "/etc/hoike/trust/legacy-root.crt"
+
+[ca.signing_key]
+type = "file"
+path = "/etc/hoike/keys/legacy-root.p8"         # RSA key, matching sig_alg
 ```
 
-The `label` field is a human-readable identifier used in logs and metrics. It must be unique across all `[[ca]]` sections.
+The `label` field is a human-readable identifier used in logs and metrics, and it names the bundle file: each CA is served from exactly `bundle_dir/<label>.ahu` unless `bundle_file` overrides it. It must be unique across all `[[ca]]` sections. Each CA picks its own `sig_alg`, and the signing key's type must match it; one `[crypto]` policy applies to all of them. Keys and timing are all real configuration keys (see [Configuration Reference](configuration.md)) — every table is parsed with `deny_unknown_fields`, so anything else fails to load.
 
 ## Re-keyed CAs
 

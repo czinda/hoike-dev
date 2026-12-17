@@ -29,7 +29,7 @@ The table describes the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) 
 
 | Check | Behaviour |
 |-------|-----------|
-| Signature | Must verify under `issuer_cert`. Supported: ECDSA P-256 with SHA-256; RSA PKCS#1 v1.5 with SHA-256/384/512 and 2048–8192-bit keys; ML-DSA-44/65/87. RSA-PSS and P-384 are rejected explicitly. |
+| Signature | Must verify under `issuer_cert`. Supported: ECDSA on P-256, P-384 and P-521 with SHA-256/384/512; RSA PKCS#1 v1.5 and RSASSA-PSS (MGF1, salt = digest length) with SHA-256/384/512 and 2048–8192-bit keys; ML-DSA-44/65/87. P-384, P-521 and PSS issuers are accepted from 0.3.1; other algorithms are rejected explicitly. |
 | Issuer binding | CRL issuer name must equal the certificate subject; the authority key identifier, when present, must match. |
 | Validity window | `thisUpdate` must be in the past and `nextUpdate` in the future, with a small clock-skew allowance. An expired or future-dated CRL is rejected; the previous bundle stays in service. |
 | Delta and indirect CRLs | Rejected. hoike only consumes complete, direct CRLs. |

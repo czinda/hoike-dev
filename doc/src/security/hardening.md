@@ -24,7 +24,7 @@ An edge node holds no signing keys, so compromising one cannot produce a false `
 | Control | Setting |
 |---------|---------|
 | Keys in an HSM | `signing_key = { type = "pkcs11", module = "...", token_label = "...", key_label = "...", pin_env = "HOIKE_HSM_PIN" }`. Production file and PKCS#11 signing keys now require a complete `seal_key` + `seal_cert` pair, with seal/OCSP key separation enforced (a configuration reusing the OCSP key for sealing is rejected); demo signing remains available for testing and generates a distinct ephemeral seal pair |
-| PIN never in the config file | Use `pin_env`, or omit both `pin` and `pin_env` to be prompted interactively at startup |
+| PIN never in the config file | Use `pin_env`. The server never prompts: with neither `pin` nor `pin_env` set, the signing pass fails |
 | Separate seal key | `seal_key` and `seal_cert`, configured as a pair and required for production signing keys; separation from the OCSP signing key is enforced, and the pair is proven with a real CMS preflight seal on every load and signing pass |
 | Authenticated sources | CRL: `issuer_cert` required. Directory: `tls = "ldaps"` or `"starttls"`, `ca_cert`, `bind_password_env` |
 | Delegated responder certificate | `responder_cert` with the `id-kp-OCSPSigning` EKU, short lifetime, and `key_rotation` configured so expiry is caught early |
