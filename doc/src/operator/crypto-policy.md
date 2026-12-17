@@ -1,10 +1,8 @@
 # Signature Algorithms and Crypto Policy
 
-> **This page describes hoike 0.3.1, which is merged to `main` and not yet
-> tagged.** The published 0.3.0 archives and image sign with `ecdsa-p256` and
-> ML-DSA only, have no `[crypto]` section, and do not probe PKCS#11 tokens in
-> `hoike check`. To use what is described here before a 0.3.1 release exists,
-> [build from source](../quickstart/install.md#build-from-source) at `main`.
+> **This page describes hoike 0.3.1, released 2026-12-17.** The 0.3.0
+> archives and image sign with `ecdsa-p256` and ML-DSA only, have no
+> `[crypto]` section, and do not probe PKCS#11 tokens in `hoike check`.
 
 0.3.1 adds RSA and the larger NIST curves to OCSP signing — on file keys and
 on HSMs — routes every signature through one provider layer, and adds a
@@ -212,14 +210,17 @@ cover:
 | RSA key | File key | PKCS#11 (SoftHSM2) |
 |---|---|---|
 | 2048 | OpenSSL interop: `rsa-pkcs1-sha256`, `rsa-pkcs1-sha512`, `rsa-pss-sha256` | Both paddings, signed on the token, verified by hoike and OpenSSL |
-| 3072 | OpenSSL interop: `rsa-pkcs1-sha384`, `rsa-pss-sha384`. Also run by hand with `hoike sign`. | Not tested |
-| 4096 | OpenSSL interop: `rsa-pss-sha512` | Not tested |
+| 3072 | OpenSSL interop: `rsa-pkcs1-sha384`, `rsa-pss-sha384`. Also run by hand with `hoike sign`. | No automated test. Run by hand with the released 0.3.1 binary: `rsa-pss-sha384` under `enterprise` |
+| 4096 | OpenSSL interop: `rsa-pss-sha512` | No automated test. Run by hand with the released 0.3.1 binary: `rsa-pkcs1-sha512` under `high-assurance` |
 | above 4096 | Not tested | Not tested |
 
 The policy tests also check each profile's boundary sizes (2048, 3072 and
-4096). 3072- and 4096-bit keys on a token use the same signing code as
-2048-bit ones but have not been run against SoftHSM2, and no vendor HSM has
-been tested at any size. If you sign on a hardware token at 3072 or 4096
+4096). 3072- and 4096-bit keys on a token have no automated test. They were run
+once by hand against SoftHSM2 with the released 0.3.1 x86_64 archive: the
+`hoike check` probe passed, a signer produced a bundle through the token, and
+`ahu verify --entries` accepted it. A 3072-bit token key under
+`high-assurance` was refused by the probe (`forbids 3072-bit RSA keys
+(minimum 4096)`). No vendor HSM has been tested at any size. If you sign on a hardware token at 3072 or 4096
 bits, run `hoike check` against it before relying on it: the startup probe
 makes a real signature with that key.
 
@@ -296,21 +297,33 @@ signer-mode node with an RSA-PSS key generated, admitted and served its bundle
 and `hoike query` returned the revoked status under an RSA-PSS signature; a
 P-256 key with `--sig-alg ecdsa-p384` was refused (`key/algorithm mismatch`);
 `--demo-key` with `ecdsa-p384` was refused; the policy refusals above; and the
-PKCS#11 probe against SoftHSM2. Not run by hand for this page, but covered by
-the test suites below: P-521, RSA on a token and ML-DSA on a token. Not run
-anywhere: a hardware HSM.
+PKCS#11 probe against SoftHSM2.
+
+On the released 0.3.1 x86_64 archive, against SoftHSM2: the probe and a
+signed, verified bundle for an RSA 3072 key (`rsa-pss-sha384`), an RSA 4096
+key (`rsa-pkcs1-sha512`) and a P-384 key (`ecdsa-p384`), each with a delegated
+`responder_cert`. Not run by hand for this page, but covered by the test suites below: P-521
+and ML-DSA on a token. Not run anywhere: a hardware HSM.
 
 One cosmetic gap: for an RSASSA-PSS response `hoike query` prints the
 algorithm as its OID (`1.2.840.113549.1.1.10`) rather than a name.
 
 ## What is tested
 
-The test suites pass at 377 (default features) and 432 (with
-`tls,metrics,pkcs11,dogtag-sync`). They include interoperability tests
-against the OpenSSL command line for every algorithm, ML-DSA included
-(OpenSSL 3.5); a SoftHSM2-backed test that covers ECDSA on three curves and
-both RSA paddings end to end; and a Kryoptic-backed test that covers
+At the `v0.3.1` tag the test suites pass at 373 (default features) and 427
+(with `tls,metrics,pkcs11,dogtag-sync`). They include interoperability tests
+against the OpenSSL command line for the nine classical algorithms, and a
+SoftHSM2-backed test that covers ECDSA on three curves and both RSA paddings
+end to end and runs in CI.
+
+On `main` since the tag the suites pass at 377 and 432. They add ML-DSA
+interoperability against OpenSSL 3.5 and a Kryoptic-backed test that covers
 ML-DSA-44, -65 and -87 on a token. All run in CI.
+
+> **ML-DSA key files from OpenSSL do not load in 0.3.1.** `openssl genpkey
+> -algorithm ML-DSA-65` writes the RFC 9881 `both` form, and 0.3.0 and 0.3.1
+> read only the bare `seed` form. The fix is on `main`, after the tag. See
+> [ML-DSA key files](../compliance/pqc.md#ml-dsa-key-files).
 
 Not exercised by any test: a vendor HSM. SoftHSM2 and Kryoptic are software
 tokens. The repository's

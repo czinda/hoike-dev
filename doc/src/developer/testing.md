@@ -1,6 +1,6 @@
 # Testing
 
-At 0.3.0 hoike has 345 tests on the default build and 394 with `--features tls,metrics,pkcs11,dogtag-sync`, across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
+At 0.3.1 hoike has 373 tests on the default build and 427 with `--features tls,metrics,pkcs11,dogtag-sync` (345 and 394 at 0.3.0; 377 and 432 on `main` since the release), across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
 
 Passing tests establish that the code does what the tests say. They do **not** establish qualification against a live 389 DS, a hardware HSM, or power loss during a state commit — see [Delivery Status](../releases/delivery-status.md).
 
@@ -124,7 +124,7 @@ and verification:
 - Bundle creation with ML-DSA signatures
 - Bundle verification of ML-DSA seals
 - Round-trip: sign with ML-DSA, bundle, load, verify
-- On `main` after 0.3.0: interoperability with OpenSSL 3.5, ML-DSA keys on a
+- On `main` after the 0.3.1 tag: interoperability with OpenSSL 3.5, ML-DSA keys on a
   Kryoptic PKCS#11 token, and every RFC 9881 private-key encoding
 
 ```sh
@@ -137,7 +137,7 @@ Some tests need software that is not always installed. They skip with a
 `SKIPPED:` note on stderr when it is missing — they are never `#[ignore]`d —
 and each has a variable that turns the skip into a failure, which CI sets so
 that a missing dependency cannot pass silently. The last three rows are on
-`main` after 0.3.0.
+`main`, merged after the 0.3.1 tag.
 
 | Tests | Need | Must-run variable |
 |---|---|---|
@@ -152,6 +152,11 @@ HOIKE_TEST_PG_DSN='postgres://hoike:secret@127.0.0.1:5432/hoike_mirror?sslmode=d
 HOIKE_TEST_MY_DSN='mysql://hoike:secret@127.0.0.1:3306/hoike_mirror?ssl-mode=DISABLED' \
   cargo test -p hoike-sign --features mirror-postgres,mirror-mariadb mirror::
 ```
+
+In CI the `pqc` job (Debian 13, OpenSSL 3.5, Kryoptic 1.5.5) runs the two
+ML-DSA rows, and the `sql-mirrors` job runs the ten live-database tests
+against PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4. Both gate image
+publication.
 
 ## Test data and fixtures
 
@@ -267,12 +272,11 @@ archives plus SHA-256 checksums. See
 [Release Artifacts](../releases/artifacts.md).
 
 Not covered by CI: a live 389 DS, a hardware HSM, power-loss behaviour,
-the RPM spec (never built), and the web UI beyond type-checking. Four
-further checks are merged to `main` for the release after 0.3.0 and are not
-part of 0.3.0: a glibc-floor gate on the `-gnu` archives and a
-third-party-licence inventory check
-([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)); and two test
-jobs ([czinda/hoike#10](https://github.com/czinda/hoike/pull/10)) —
+the RPM spec (never built), and the web UI beyond type-checking. 0.3.1
+added a glibc-floor gate on the `-gnu` archives and a third-party-licence
+inventory check ([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)).
+Two test jobs are merged to `main` after the 0.3.1 tag
+([czinda/hoike#10](https://github.com/czinda/hoike/pull/10)) —
 **SQL mirrors**, which runs the mirror suite against live PostgreSQL (14
 and 17) and MariaDB (10.11 and 11.4), and **ML-DSA interop**, which runs
 the OpenSSL 3.5 and Kryoptic tests in a Debian 13 container. Both gate

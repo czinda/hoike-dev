@@ -19,7 +19,7 @@
 
 Enabling `aws-lc-rs`'s FIPS feature would move only the TLS and RSA-verification rows. It is not the fix.
 
-> **0.3.1 (merged to `main`, not yet tagged)** adds RSA and P-384/P-521 signing through AWS-LC (the non-FIPS build) and a `[crypto]` policy with profiles named `cnsa-1.0` and `cnsa-2.0`. A profile restricts which algorithms a signer will use; it does **not** make a deployment CNSA or FIPS 140-3 compliant, and no provider in that build is a validated module. Nothing in the table above changes status. See [Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
+> **0.3.1** adds RSA and P-384/P-521 signing through AWS-LC (the non-FIPS build) and a `[crypto]` policy with profiles named `cnsa-1.0` and `cnsa-2.0`. A profile restricts which algorithms a signer will use; it does **not** make a deployment CNSA or FIPS 140-3 compliant, and no provider in the build is a validated module. Nothing in the table above changes status. See [Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
 
 ## What a deployment can claim today
 

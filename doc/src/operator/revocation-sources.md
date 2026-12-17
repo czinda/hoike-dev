@@ -25,7 +25,7 @@ issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"      # required
 
 ### Verification profile
 
-The table describes the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) widens the signature row: CRLs signed with ECDSA P-384 or P-521 and with RSASSA-PSS are accepted — see [Signature Algorithms and Crypto Policy](crypto-policy.md#verification).
+0.3.1 widened the signature row: CRLs signed with ECDSA P-384 or P-521 and with RSASSA-PSS are accepted, where 0.3.0 rejected them — see [Signature Algorithms and Crypto Policy](crypto-policy.md#verification).
 
 | Check | Behaviour |
 |-------|-----------|

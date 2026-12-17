@@ -187,7 +187,7 @@ prove `authoritative-complete`.
 
 `ghcr.io/czinda/hoike`, built from `Containerfile` with the shipped feature set
 (`tls,metrics,pkcs11,dogtag-sync,embed-webui`) and published by CI on a push
-to `main` (`:main`) or a `v*` tag (`:0.3.0`, `:0.3`, `:latest`).
+to `main` (`:main`) or a `v*` tag (`:0.3.1`, `:0.3`, `:latest`).
 `linux/amd64` only.
 
 ```bash
@@ -195,7 +195,7 @@ podman run -p 2560:2560 \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./bundles:/var/lib/hoike/bundles:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.0
+  ghcr.io/czinda/hoike:0.3.1
 ```
 
 Two things to know before mounting anything:
@@ -216,7 +216,7 @@ volume once with the same image before the first `serve`:
 podman run --rm \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.0 init-state --config /etc/hoike/hoike.toml
+  ghcr.io/czinda/hoike:0.3.1 init-state --config /etc/hoike/hoike.toml
 ```
 
 The image has no shell. To run a diagnostic, invoke the binary directly:
