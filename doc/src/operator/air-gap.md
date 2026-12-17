@@ -176,13 +176,14 @@ You can run the same script against your own build as an acceptance test.
 
 Bundles have a `validity_secs` window (default 86400). You must import fresh bundles **before the current bundle expires**, or the edge will start returning stale responses that relying parties may reject.
 
-The **signer outage budget** — the maximum time you can go without producing a new bundle — is:
+How long a bundle stays usable depends on the revocation source, because a response's validity counts from the source's snapshot time, not from when it was signed:
 
 ```
-outage_budget = validity_secs − batch_interval
+directory source:  outage_budget = validity_secs − batch_interval
+CRL source:        outage_budget = validity_secs − (age of the newest CRL the signer has read)
 ```
 
-With defaults (86400 s validity, 3600 s batch interval), you have a 23-hour window. For air-gap, plan your physical transfer cadence well within this window. A common approach: transfer bundles daily with a 24h validity, giving you a full day of margin.
+With a directory source and the defaults (86400 s validity, 3600 s batch interval), a freshly produced bundle has about 23 hours left. With a CRL source, re-signing the same CRL does not extend anything — only a newer CRL does — so a bundle built from a 20-hour-old CRL at the default validity has about four hours left however recently it was signed. For air-gap, set `validity_secs` to cover the CA's CRL publication interval **plus** your transfer cadence, and check the window on the bundle you are about to carry with `ahu inspect`. The arithmetic is worked through in the [Operations Runbook](./operations.md#1-the-one-number-the-signer-outage-budget).
 
 ### state_db Must Persist
 

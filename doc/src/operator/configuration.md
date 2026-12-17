@@ -239,7 +239,7 @@ All timing keys are **integer seconds**, matching `session_ttl_secs`.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `validity_secs` | integer | `86400` | Response validity window (`nextUpdate − thisUpdate`), in seconds. Determines how long a cached response remains valid. |
-| `batch_interval` | integer | `3600` | How often (seconds) the signer produces a new batch. The **signer outage budget** is roughly `validity_secs − batch_interval`: if the signer is down longer, edges begin serving expired responses. |
+| `batch_interval` | integer | `3600` | How often (seconds) the signer produces a new batch. With a directory source the **signer outage budget** is roughly `validity_secs − batch_interval`: if the signer is down longer, edges begin serving expired responses. With a CRL source the budget counts from the CRL's `thisUpdate` instead — see the [Operations Runbook](./operations.md#1-the-one-number-the-signer-outage-budget). |
 | `jitter_secs` | integer | `7200` | Upper bound of the per-certificate jitter (deterministic, derived from a hash of the serial) added to `nextUpdate` so a fleet's responses do not all expire simultaneously (thundering-herd avoidance). Bounded by the source's own `nextUpdate`. |
 | `max_age_fraction` | float | `0.5` | Fraction of a response's validity window advertised as the edge's HTTP `Cache-Control: max-age`. Must be in the range `(0, 1]`; any other value is a startup error. |
 | `urgent_revocation` | boolean | `true` | When `true`, the signer produces an off-cycle bundle **immediately** on detecting a newly revoked certificate, instead of waiting for the next `batch_interval`. The off-cycle run emits a `signer_generation` audit event with `trigger = "urgent"`. |
@@ -419,7 +419,7 @@ node_name    = "edge-01"
 label          = "enterprise-issuing-01"
 nonce_policy   = "ignore"        # Pre-signed — nonce omitted from responses
 certid_compat  = "dual"          # Index by both SHA-256 and SHA-1 CertID hashes
-validity_secs  = 86400           # 24h window; outage budget ≈ 86400 − 3600
+validity_secs  = 86400           # 24h window, counted from the source's thisUpdate
 batch_interval = 3600            # New batch hourly
 jitter_secs    = 7200            # Up to 2h of expiry spread
 completeness   = "partial"       # CRL may not list every certificate

@@ -103,11 +103,19 @@ outage_budget = validity_secs − batch_interval
 
 With defaults: **86400 − 3600 = 82800 seconds (23 hours)**. This is the single most important number for capacity planning. If the signer goes down, edge nodes continue serving the last bundle until `nextUpdate` passes.
 
+**That formula holds for a directory source.** A response's `thisUpdate` is the source's snapshot time, and for a CRL source that is the CRL's own `thisUpdate`, not the moment of signing. Signing the same CRL again advances the epoch but not the validity window, so:
+
+```
+outage_budget (CRL source) = validity_secs − (age of the newest CRL the signer has read)
+```
+
+Set `validity_secs` comfortably longer than the CA's CRL publication interval. A CA that publishes daily, signed at the default `validity_secs = 86400`, leaves no margin; and once the newest CRL is older than `validity_secs` the signer refuses to produce (`generated response would already be expired`). The [Operations Runbook](./operations.md#1-the-one-number-the-signer-outage-budget) works through both cases.
+
 To increase the outage budget, increase `validity_secs` — but longer validity means revocation information takes longer to propagate. This is a fundamental trade-off.
 
 ### Jitter
 
-The `jitter_secs` key bounds a per-entry offset added to each response's `nextUpdate`. This prevents all responses in a bundle from expiring at exactly the same instant, which would cause a cache stampede at relying parties. Jitter only ever lengthens a response's window, so the outage budget above is a floor. The result is then capped by the source's own `nextUpdate`: a CRL issued with a 6-hour `nextUpdate` caps every response — and your outage budget — at 6 hours, whatever `validity_secs` says. `ahu inspect` shows the spread as `next_update_min` and `next_update_max`.
+The `jitter_secs` key bounds a per-entry offset added to each response's `nextUpdate`. This prevents all responses in a bundle from expiring at exactly the same instant, which would cause a cache stampede at relying parties. Jitter only ever lengthens a response's window, so the outage budget above is a floor. The result is then capped by the source's own `nextUpdate`: a CRL issued with a 6-hour `nextUpdate` caps every response — and your outage budget — at 6 hours, whatever `validity_secs` says. A directory snapshot is treated as good for 24 hours, so with a `dogtag-sync` source the default `validity_secs = 86400` already sits at the cap and the jitter is removed; lower `validity_secs` if you want the spread. `ahu inspect` shows the spread as `next_update_min` and `next_update_max`.
 
 ## Signing Configuration
 

@@ -92,11 +92,22 @@ is in the 0.3.0 artifacts.
   arguments), the all-CA signing route (`POST /api/admin/sign/all`), the
   duplicate-entry-key trap (zero-padding, not any repeat) and the README's
   binary sizes. This site already carries the corrected text.
+- **The outage budget for CRL sources was documented wrongly.** The runbook
+  and this site gave `validity_secs − batch_interval` for every deployment.
+  With a CRL source a response's validity counts from the CRL's own
+  `thisUpdate`, so re-signing does not extend it: the budget is
+  `validity_secs` minus the age of the newest CRL, and `validity_secs` must
+  exceed the CA's CRL publication interval. Behaviour is unchanged since
+  0.3.0; only the documentation was wrong. See the
+  [Operations Runbook](../operator/operations.md#1-the-one-number-the-signer-outage-budget)
+  (proposed in [czinda/hoike#9](https://github.com/czinda/hoike/pull/9)).
 
-One defect was found while checking this site against 0.3.0 and is **open**:
-an unrecognised `server.mode` is accepted and runs serving-only, so a typo of
-`signer` or `combined` silently disables signing. See
-[Delivery Status](./delivery-status.md#open-defects).
+Two defects were found while checking this site against the binaries and are
+**open**: an unrecognised `server.mode` is accepted and runs serving-only, so
+a typo of `signer` or `combined` silently disables signing; and on 0.3.1
+`hoike check` does not load file signing keys, so a key or `[crypto]` policy
+problem passes the check and the node then exits at its first signing pass.
+See [Delivery Status](./delivery-status.md#open-defects).
 
 ## 0.3.0 — 2026-12-16
 

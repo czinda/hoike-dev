@@ -183,7 +183,27 @@ What the policy is **not**:
 
 Both are improvements, and both can turn a configuration that "worked" on
 0.3.0 — in the sense of producing bundles — into one that refuses to sign.
-Run `hoike check` on the new build before upgrading a signer.
+`hoike check` will not tell you in advance: it does not load file signing
+keys, so a mismatched key passes the check and the node then exits at its
+first signing pass. Try the new build against a copy of the signer's
+configuration before upgrading the real one.
+
+## Operating these settings
+
+The [Operations Runbook](./operations.md#signature-algorithm-and-cryptographic-policy-031)
+covers what changing them does to a running deployment. In short:
+
+- The policy is **signer-side**. It is checked when signing and when a
+  live-nonce key loads; it does not filter what an edge admits or serves.
+- A policy the CA's key or algorithm violates makes a signer or combined node
+  **exit at startup**, even with a valid bundle on disk. Change the key and
+  algorithm first, tighten the policy last.
+- `hoike check` catches a violation for PKCS#11 keys (the token probe applies
+  the policy) and not for file keys.
+- Turning off SHA-1 CertIDs requires `certid_compat = "sha256"`, after which
+  a SHA-1 CertID request — the `openssl ocsp` default — is answered
+  `unauthorized`. Check `hoike_certid_hash_alg_total` first.
+- A 0.3.0 binary rejects a configuration containing `[crypto]`.
 
 ## What was run for this page
 
