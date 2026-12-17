@@ -30,37 +30,51 @@ listen = "0.0.0.0:2560"
 [storage]
 bundle_dir = "/var/lib/hoike/bundles"
 state_db   = "/var/lib/hoike/state"
+# The node admits the bundles it produces under the same fail-closed seal
+# policy as any edge, so it must trust its own seal certificate.
+seal_signer_pins = ["/etc/hoike/seal-cert.pem"]
 
 [[ca]]
 label          = "internal-ca"
-source         = { type = "crl", path = "/var/lib/hoike/crls/internal.crl" }
-signing        = "ca-direct"
 sig_alg        = "ecdsa-p256"
-responder_id   = "by-key"
 certid_compat  = "dual"
 nonce_policy   = "ignore"
-validity       = "24h"
-batch_interval = "1h"
-jitter         = "2h"
+completeness   = "partial"
+validity_secs  = 86400      # 24 hours
+batch_interval = 3600       # 1 hour
+jitter_secs    = 7200       # 2 hours
+# The seal key must be distinct from the OCSP signing key.
+seal_key       = "/etc/hoike/seal-key.p8"
+seal_cert      = "/etc/hoike/seal-cert.pem"
+
+[ca.signing_key]
+type = "file"               # or "pkcs11" for an HSM
+path = "/etc/hoike/ocsp-key.p8"
+
+[ca.source]
+type        = "crl"
+path        = "/var/lib/hoike/crls/internal.crl"
+# Obtained independently -- never taken from the CRL itself.
+issuer_cert = "/etc/pki/internal-ca.pem"
 ```
+
+Durations are integers in seconds; the configuration rejects unknown keys, so
+a typo fails at startup rather than being ignored. Initialize state once with
+`hoike init-state`, then start the service: a combined node produces its
+first generation at startup, so `hoike check` reports a missing bundle only
+until the first run. The shipped `hoike-combined.service` unit and its
+filesystem layout are described in
+[Deployment Packaging](./deployment.md).
 
 ## Same Code Paths
 
 Combined mode is not a separate implementation. It instantiates the same signer task and the same edge serving logic that run independently in split deployments. This makes combined mode useful for **validating your configuration** before splitting into a signer + edge topology — if it works in combined mode, it will work when split.
 
-The signer task writes bundles to `bundle_dir` on its normal schedule. The edge path watches `bundle_dir` for new bundles and loads them, exactly as a standalone edge would.
+The signer task writes `bundle_dir/<label>.ahu` on its normal schedule, commits a snapshot to the state directory and hot-reloads its own router — through the same admission checks a standalone edge applies.
 
 ## Gossip in Combined Mode
 
-Gossip can be enabled in combined mode, but it is rarely useful. Since the signer and edge share a process, bundles are available immediately — there is no fleet to coordinate. If you plan to add standalone edge nodes later, you can enable gossip on the combined node so it acts as a seed for the edges.
-
-```toml
-[gossip]
-enabled  = true
-bind     = "0.0.0.0:7946"
-seeds    = []
-node_name = "combined-01"
-```
+Gossip can be enabled in combined mode, but it is rarely useful. Since the signer and edge share a process, bundles are available immediately — there is no fleet to coordinate. If you plan to add standalone edge nodes later, you can enable gossip on the combined node so it acts as a seed and its generation announcements appear in the fleet view. Gossip does not move bundles; see [Gossip Configuration](./gossip.md), which also covers the `identity_key` that the default `auth_mode = "required"` needs.
 
 ## Live Nonce Signing
 
@@ -80,10 +94,11 @@ Key rotation monitoring runs automatically in combined mode. Configure `[ca.key_
 
 ```toml
 [ca.key_rotation]
-renew_before_days    = 7
-check_interval_hours = 1
-rotation_command     = "/usr/local/bin/renew-ocsp-cert.sh"
+renew_before_days = 7
+rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh"
 ```
+
+The certificate is checked before startup and before every generation pass, so the check cadence is `batch_interval`. See [Key Rotation](./key-rotation.md).
 
 ## Limitations
 
@@ -98,9 +113,9 @@ rotation_command     = "/usr/local/bin/renew-ocsp-cert.sh"
 
 When you outgrow combined mode, the migration is straightforward:
 
-1. **Deploy edge nodes.** Install hoike with `mode = "edge"` on one or more edge servers. Point their `bundle_dir` at a location where they can receive bundles (via gossip, scheduled copy, or shared storage).
+1. **Deploy edge nodes.** Install hoike with `mode = "edge"` on one or more edge servers, each with its own state directory and the signer's seal certificate in `seal_signer_pins`.
 
-2. **Enable gossip.** Configure the combined node and the new edges with matching gossip settings. The edges will pull bundles from the combined node.
+2. **Set up bundle distribution.** Get `<label>.ahu` from the combined node's `bundle_dir` into each edge's `bundle_dir` — a shared read-only volume, `rsync`, an artifact store. hoike does not do this for you: gossip announces a new generation but nothing fetches it. Publish by atomic rename; each edge picks the file up on its next poll (15 seconds by default).
 
 3. **Verify edge serving.** Confirm that edge nodes are loading bundles and serving responses correctly.
 

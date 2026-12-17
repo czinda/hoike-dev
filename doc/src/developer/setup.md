@@ -11,6 +11,7 @@ source.
 | C compiler, CMake, pkg-config | Any | AWS-LC is used for RSA CRL verification even in builds without TLS. Debian/Ubuntu: `build-essential cmake pkg-config`; Fedora/RHEL: `gcc cmake pkgconf-pkg-config`; macOS: Xcode CLT plus Homebrew `cmake pkg-config`. |
 | OpenSSL | 3.x | For test certificate generation only |
 | Git | 2.x | For cloning |
+| Node.js + npm | 24 (what CI uses) | Only for the web UI, and therefore for any build with the `embed-webui` feature |
 
 Verify your Rust toolchain:
 
@@ -27,12 +28,41 @@ cd hoike
 cargo build --release
 ```
 
-The workspace produces two binaries:
+The workspace produces two binaries. Sizes are measured on x86-64 Linux
+at 0.3.0:
 
-| Binary | Location | Size |
-|--------|----------|------|
-| `hoike` | `target/release/hoike` | ~8 MB |
-| `ahu` | `target/release/ahu` | ~1 MB |
+| Binary | Location | Default features | Shipped feature set |
+|--------|----------|------------------|---------------------|
+| `hoike` | `target/release/hoike` | 12.9 MB | 19.4 MB |
+| `ahu` | `target/release/ahu` | 3.1 MB | 3.1 MB |
+
+Every crate defaults to **no** optional features, so a plain
+`cargo build --release` gives you a responder without TLS listeners,
+Prometheus metrics, PKCS#11 or the Dogtag adapter. The published
+artifacts are built with the *shipped feature set*:
+
+```sh
+# The web UI must exist before embed-webui can compile it in
+(cd webui && npm ci && npm run build)
+
+cargo build --release --locked \
+  --features tls,metrics,pkcs11,dogtag-sync,embed-webui
+```
+
+Run that command from the workspace root: `embed-webui` is a
+`hoike-server` feature and resolves through the workspace, not through
+`-p hoike-cli`. See [Installation](../quickstart/install.md#build-from-source)
+for what each feature adds.
+
+The release profile (0.3.0) is thin LTO, one codegen unit, stripped
+symbols and `panic = "abort"`; tests and benches still unwind.
+
+Both binaries report their version:
+
+```sh
+target/release/hoike --version   # hoike 0.3.0
+target/release/ahu --version     # ahu 0.3.0
+```
 
 For development builds (faster compilation, slower runtime):
 
@@ -71,11 +101,20 @@ hoike/
     hoike-cli/             # CLI entry points (GPL-3.0+)
       Cargo.toml
       src/
-        bin/
-          hoike.rs
-          ahu.rs
+        main.rs            # the hoike binary
+        ahu_main.rs        # the ahu binary
+        ahu_commands.rs
+      tests/
+  webui/                   # React + PatternFly admin UI (Vite)
+  deploy/                  # systemd units, RPM spec, compose, Prometheus rules, Grafana dashboard
+  scripts/                 # container, enclave and release-artifact checks used by CI
+  docs/                    # operations runbook, audit ledgers, gap analysis, specs
   testdata/
-    generate.rs            # Test certificate/CRL generation
+    hoike-test.toml        # Test configuration
+    wire-profile-0.1/      # Golden vectors for the frozen ahu 0.1 wire profile
+  Containerfile            # The published image
+  deny.toml                # cargo-deny policy (licences, bans, sources)
+  CHANGELOG.md
 ```
 
 ## Crate dependency graph
@@ -87,13 +126,19 @@ server-side dependencies:
 graph TD
     CLI[hoike-cli] --> Server[hoike-server]
     CLI --> Sign[hoike-sign]
+    CLI --> Gossip[hoike-gossip]
+    Server --> Sign
     Server --> Core[hoike-core]
     Sign --> Core
-    Server --> Gossip[hoike-gossip]
+    Server --> Gossip
     Core --> Ahu[ahu]
     Sign --> Ahu
     style Ahu fill:#e8f5e9,stroke:#2e7d32
 ```
+
+`hoike-server` depends on `hoike-sign` because live-nonce signing and
+the on-demand signing endpoint run inside the server process on signer
+and combined nodes. `hoike-gossip` depends on no other workspace crate.
 
 The green-highlighted `ahu` crate is the trust boundary for the
 dual-license split. It must never depend on tokio, hyper, axum, or
@@ -134,11 +179,18 @@ The `ahu` crate supports `--no-default-features` for minimal builds:
 cargo build --release -p ahu --no-default-features
 ```
 
-Build without gossip support:
+Check one optional feature in isolation -- CI does this for `pkcs11`,
+because a feature that only compiles when another crate happens to
+enable a shared dependency's feature is a real bug that workspace-wide
+builds hide:
 
 ```sh
-cargo build --release -p hoike-cli --no-default-features
+cargo check -p hoike-sign --features pkcs11 --locked
 ```
+
+There is no build without gossip: `hoike-gossip` is an unconditional
+dependency, and gossip is switched off at run time by leaving
+`gossip.enabled` unset.
 
 ## Building the Web UI
 
@@ -148,7 +200,7 @@ The admin web UI is a React + PatternFly 6 application in the `webui/` directory
 
 ```sh
 cd webui
-npm install
+npm ci
 npm run dev       # Starts on http://localhost:9000
 ```
 
@@ -164,11 +216,13 @@ npm run build     # Produces webui/dist/
 **Embedding in the binary:**
 
 ```sh
-cd webui && npm run build
-cd .. && cargo build --release --features embed-webui
+(cd webui && npm ci && npm run build)
+cargo build --release --features embed-webui
 ```
 
-The `embed-webui` feature uses `include_dir` to bake `webui/dist/` into the binary. The embedded UI is served at `/ui/` automatically when `[server.webui]` is present in the config (without `static_dir`).
+The `embed-webui` feature uses `include_dir` to bake `webui/dist/` into the binary. The embedded UI is served at `/ui/` automatically when `[server.webui]` is present in the config (without `static_dir`). Every 0.3.0 release archive and the container image are built this way; the RPM spec and the GitLab mirror pipeline are not.
+
+The web UI has no automated tests of its own; CI type-checks it (`tsc --noEmit`) and builds it.
 
 ## Generating API documentation
 
@@ -210,13 +264,34 @@ cargo watch -x build
 cargo watch -x 'test --workspace'
 ```
 
+## Running what you built
+
+```sh
+cargo run --bin hoike -- check --config testdata/hoike-test.toml
+cargo run --bin hoike -- serve --config testdata/hoike-test.toml
+cargo run --bin ahu -- inspect some-bundle.ahu
+```
+
+The repository's own scripts exercise a built tree end to end and are
+what CI runs:
+
+| Script | What it proves |
+|--------|----------------|
+| `scripts/enclave-smoke.sh` | The air-gapped workflow: sign with no network, carry the bundle across, `hoike import`, serve from an `edge` node with no management plane, query it |
+| `scripts/container-smoke.sh <image>` | The image starts as its non-root user, initialises state, serves, and answers a query |
+
 ## Environment variables
+
+There is no `HOIKE_LOG` or `HOIKE_CONFIG`. Configuration comes from the
+file named by `--config` (default `hoike.toml` in the working
+directory); see [Configuration Reference](../operator/configuration.md).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HOIKE_LOG` | `info` | Log level (trace, debug, info, warn, error) |
-| `HOIKE_CONFIG` | None | Path to configuration file |
-| `RUST_BACKTRACE` | `0` | Set to `1` for backtraces on panic |
+| `RUST_LOG` | `info,tower_http=debug` | Log filter (`tracing` `EnvFilter` syntax). Keep `audit=info` in any custom filter or the [audit log](../security/audit-logging.md) goes quiet. |
+| `HOIKE_RELOAD_INTERVAL_SECS` | `15` | Bundle-directory poll interval on serving-only nodes |
+| `RUST_BACKTRACE` | `0` | Set to `1` for backtraces on panic (test and debug builds; release builds abort) |
+| `HOIKE_TEST_PG_DSN`, `HOIKE_TEST_MY_DSN` | unset | Opt-in DSNs for the PostgreSQL / MariaDB mirror backend tests; those tests skip when unset |
 
 ## IDE setup
 

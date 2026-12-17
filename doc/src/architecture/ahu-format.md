@@ -92,8 +92,8 @@ be re-derived and digested reproducibly. Top-level fields:
 | Field | CBOR type | Description |
 |-------|-----------|-------------|
 | `format_version` | unsigned int | Manifest schema version (1 in this profile) |
-| `bundle_id` | byte string (16) | Bundle identity (UUIDv7 recommended) |
-| `producer_id` | text string | Stable producer identifier (e.g., `"hoike-sign/0.2.0"`) |
+| `bundle_id` | byte string (16) | Bundle identity. Since hoike 0.3.0: a fresh UUIDv7 per signed generation, and a UUIDv8 derived from the chain-head digest for `ahu apply` output. Earlier releases wrote all zeros. |
+| `producer_id` | text string | Stable producer identifier. hoike writes `hoike-cli` from `hoike sign` and `hoike-combined` from the signer loop; anti-rollback marks are kept per producer and issuer key, so it must not change casually. |
 | `created_at` | unsigned int | Creation time (epoch seconds, UTC) |
 | `bundle_type` | unsigned int | 0 = full, 1 = delta |
 | `ca_scopes` | array | One entry per issuing CA covered (see below) |
@@ -214,6 +214,11 @@ A delta bundle contains only the entries that were added, replaced, or
 removed since its base. `bundle_type` is 1 and the manifest's continuity
 section carries `base_manifest_digest`, naming the manifest of the full
 bundle the delta applies against.
+
+> **Status.** hoike reads, diffs and applies delta bundles (`ahu diff`,
+> `ahu apply`, the admin apply route) but does not *generate* them: every
+> generation a hoike signer produces is a full bundle. The section below
+> describes the format.
 
 ### Delta structure
 

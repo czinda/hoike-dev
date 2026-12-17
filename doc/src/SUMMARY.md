@@ -14,6 +14,7 @@
 - [Signer Mode](./operator/signer.md)
 - [Edge Mode](./operator/edge.md)
 - [Combined Mode](./operator/combined.md)
+- [Deployment Packaging](./operator/deployment.md)
 - [Multi-CA Routing](./operator/multi-ca.md)
 - [Nonce Policies](./operator/nonce-policies.md)
 - [Revocation Sources](./operator/revocation-sources.md)
@@ -24,6 +25,8 @@
 - [Web UI](./operator/webui.md)
 - [Air-Gap Deployments](./operator/air-gap.md)
 - [Anti-Rollback Protection](./operator/anti-rollback.md)
+- [Monitoring and Alerting](./operator/monitoring.md)
+- [Operations Runbook](./operator/operations.md)
 - [Upgrading](./operator/upgrading.md)
 
 # Security
@@ -56,6 +59,12 @@
 - [hoike CLI](./reference/hoike-cli.md)
 - [ahu CLI](./reference/ahu-cli.md)
 - [Rust API Reference](./reference/rust-api.md)
+
+# Releases
+
+- [Release Notes](./releases/release-notes.md)
+- [Release Artifacts](./releases/artifacts.md)
+- [Delivery Status](./releases/delivery-status.md)
 
 # Developer Guide
 

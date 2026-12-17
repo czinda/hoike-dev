@@ -92,11 +92,11 @@ All paths are relative to `/api/admin`. All require a bearer token except `POST 
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
 | `GET` | `/status` | viewer | Process mode, uptime, loaded CAs, generation, freshness |
-| `GET` | `/bundles` | viewer | Loaded bundles per CA with epoch, entry counts, algorithm |
+| `GET` | `/bundles` | viewer | Loaded bundles per CA: `ca_label`, `producer_id`, `bundle_id`, `epoch`, `completeness`, `entry_count` and the validity window |
 | `GET` | `/bundles/{label}` | viewer | Detail for one CA's bundle |
 | `GET` | `/certs` | viewer | Responder and seal certificates with expiry |
 | `GET` | `/rotation` | viewer | Key-rotation monitor state per CA |
-| `GET` | `/gossip` | viewer | SWIM membership and last generation announcements |
+| `GET` | `/gossip` | viewer | SWIM membership plus, per node and scope, the last announced epoch, `epochs_behind` and last-heard age |
 | `GET` | `/config` | viewer | Effective configuration with secrets redacted |
 | `GET` | `/state` | viewer | Anti-rollback high-water marks |
 | `POST` | `/query` | viewer | Run an OCSP query against the local responder; body carries serial and issuer hashes |
@@ -112,6 +112,8 @@ they answer from the signer's [issuance mirror](../architecture/issuance-mirror.
 so tooling never queries the CA's directory directly. They exist only on
 signer and combined nodes; an edge node answers all three with
 `404 {"detail": "no issuance mirror on this node"}`.
+
+Query parameters are length-capped (since 0.3.0): `?ca=` at 256 bytes, and `?cursor=`, `?since=` and the `{serial-hex}` path segment at 1 KiB. A longer value is rejected with `400` before the audit line is written and before any decoding, so one request cannot spend unbounded allocation or audit-log volume.
 
 Every query is audit-logged (`event = "serials_query"`) and counted in
 `hoike_serials_query_total{ca,kind}` under the **resolved** CA label —
@@ -167,10 +169,29 @@ A structurally valid but untrusted upload returns HTTP 200 with `overall_ok: fal
 
 Signing routes share the signer mutex with scheduled production, so an on-demand run never interleaves with a scheduled one.
 
+A successful `POST /sign/{label}` returns the identity of what it produced:
+
+```json
+{
+  "status": "ok",
+  "ca_label": "enterprise-issuing-01",
+  "epoch": 43,
+  "bundle_id": "01a281f7-472a-73ee-b212-d006a2c3f373",
+  "entry_count": 100002,
+  "completeness_downgrade": null,
+  "bundle_count": 1,
+  "total_entries": 100002
+}
+```
+
+`bundle_id` (since 0.3.0) is the UUIDv7 assigned to the new generation — the same value `GET /bundles` reports once the generation is loaded, and the one logged in the `signer_generation` audit event. `completeness_downgrade` is non-null when a generation that claimed `authoritative-complete` was produced as `partial`. `POST /sign/all` returns the same fields per CA.
+
+The `rotation_command` run by `POST /rotate/{label}` is executed through `sh -c` exactly as configured, with no arguments added.
+
 ## Errors
 
 Errors are returned as short JSON strings with conventional status codes: `401` missing or expired token, `403` insufficient role, `409` signer busy, `422` malformed input, `429` login rate exceeded, `503` feature not built or capacity exhausted. Error bodies never include stack traces, file paths, or key material.
 
 ## Audit trail
 
-Bundle loads, signing runs, and rotation attempts emit [audit events](audit-logging.md). Login success and failure are not yet audited and events do not yet carry the operator name; both are tracked for the next release.
+Bundle loads, installations, signing runs, routing collisions and serials queries emit [audit events](audit-logging.md). Login success and failure are not yet audited, and only `serials_query` carries the operator name; both gaps are tracked.

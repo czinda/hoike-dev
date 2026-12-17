@@ -21,12 +21,13 @@ hoike is designed to be deployed on a host that is itself STIG-compliant — Red
 | Input validation and bounded requests | OCSP body limit (`max_request`, 8,192 bytes default); admin login body 4,096 bytes with a 5-second read timeout; checked DER parsing; no unbounded upstream reads |
 | Error messages do not reveal internals | Static OCSP error responses; short admin error strings; no stack traces |
 | No default or shared accounts | Operators must be configured explicitly |
-| Least privilege | Container runs as a non-root user; no capabilities required |
+| Least privilege | The published image runs as uid 65532 on a distroless base with no shell; the shipped systemd units run as a dedicated `hoike` user with `NoNewPrivileges`, an empty capability set and a read-only filesystem apart from the state directory ([Deployment Packaging](../operator/deployment.md)) |
 | Separation of management and data interfaces | `admin_listen` and `metrics_listen` are distinct from the OCSP listener |
 | Session termination on logout | `DELETE /session` invalidates the token |
 | Role-based access | Administrator, Operator, Viewer enforced on every admin route |
 | Certificate expiry notification | Key-rotation monitor warns before `responder_cert` expiry |
-| Third-party component tracking | Locked dependency set with `cargo audit` in CI; the audit currently reports zero vulnerabilities (one non-fatal warning: `rustls-pemfile` unmaintained) |
+| Third-party component tracking | Locked dependency set; `cargo audit` and `cargo deny` gate every pull request (advisories, licences, banned crates, sources). The audit reports zero vulnerabilities at the 0.3.0 lockfile (one non-fatal warning: `rustls-pemfile` unmaintained, transitive only). The release image is scanned for high and critical OS-package findings before it is published |
+| Application reports its version | `hoike --version` / `ahu --version` (0.3.0); each bundle generation has a unique `bundle_id` |
 
 ## Met by configuration
 
@@ -53,8 +54,7 @@ hoike is designed to be deployed on a host that is itself STIG-compliant — Red
 | Re-authentication for privileged functions | Open | Restrict `administrator` role to a minimum set of accounts; mTLS |
 | HTTP security headers on the web UI | Open | Serve the UI only over the mTLS admin listener; or omit `server.webui` |
 | Audit of login success/failure and operator identity on privileged actions | Open | Correlate admin-listener access logs at the ingress with hoike audit events |
-| Signed release artifacts and images | Open (SHA-256 checksums only) | Build from source in the organization's pipeline and sign there |
-| Application reports its version | Open | Record the deployed image digest in the CMDB |
+| Signed release artifacts and images | Open (SHA-256 checksums for archives, digest for the image; no signature, SBOM or provenance attestation) | Verify the published checksum and pin the image by digest ([Release Artifacts](../releases/artifacts.md)); or build from source in the organization's pipeline and sign there |
 
 All items in this table are scheduled; see the remediation ledgers in the [repository's `docs/` directory](https://github.com/czinda/hoike/tree/main/docs).
 
@@ -62,8 +62,10 @@ All items in this table are scheduled; see the remediation ledgers in the [repos
 
 - `hoike check --config /etc/hoike/hoike.toml` output with no unexplained warnings
 - The effective configuration from `GET /api/admin/config` (secrets are redacted)
-- `cargo audit` report for the deployed lockfile
-- Container image digest and base image (Red Hat Universal Base Image once the rebase lands)
+- `hoike --version` output and the `bundle_id` / epoch of the bundle each node is serving (`hoike check`, or `GET /api/admin/bundles`)
+- `cargo audit` and `cargo deny check` reports for the deployed lockfile
+- Container image digest and base image. The 0.3.0 image is `gcr.io/distroless/cc-debian13:nonroot`, not Red Hat Universal Base Image; the UBI rebase described under [FIPS 140-3 Status](fips.md) has not landed
+- The alert rules in force ([Monitoring and Alerting](../operator/monitoring.md)) and evidence that they route to an on-call destination
 - Host STIG scan results (OpenSCAP) for the node
 - Audit forwarding configuration and a sample `rollback` or `fork` event reaching the SIEM
 

@@ -13,7 +13,7 @@ Air-gap deployments are appropriate for:
 
 ## Configuration
 
-Air-gap mode is simply an edge with gossip disabled:
+An enclave node is an edge with nothing but the OCSP data plane: no admin listener, no metrics listener, no revocation source, no `forward_to` and no gossip.
 
 ```toml
 [server]
@@ -23,17 +23,42 @@ listen = "0.0.0.0:2560"
 [storage]
 bundle_dir = "/var/lib/hoike/bundles"
 state_db   = "/var/lib/hoike/state"
+# The seal certificate carried across the gap with the first bundle.
+# Without configured seal trust, import and serving both refuse the bundle.
+seal_signer_pins = ["/etc/hoike/seal-cert.pem"]
 
 [gossip]
 enabled = false
 
 [[ca]]
 label          = "enterprise-issuing-01"
-certid_compat  = "dual"
 nonce_policy   = "ignore"
+completeness   = "partial"
 ```
 
 Everything else is standard edge configuration — the same `[[ca]]` sections, the same `[storage]` layout, the same serving behavior.
+
+A binary built with cargo's default features — no `tls`, `metrics`, `pkcs11`, `dogtag-sync` or web UI — is the natural enclave build: it contains no management plane at all. The release archives and container image carry the full feature set and work equally well; an enclave simply does not configure those listeners.
+
+### What crosses the gap
+
+Exactly two files, and no secrets:
+
+- the `.ahu` bundle, every transfer;
+- the seal signer certificate the edge pins it against, once (and again when the seal key rotates).
+
+No signing key, no seal key, no DSN and no network path leave the signing side.
+
+### What `hoike check` reports
+
+On a correctly configured enclave edge the trusted-channel section reads:
+
+```text
+  ── Transport / Trusted Channels (NIAP PPCA) ──
+    None configured — the OCSP data plane on server.listen is the only channel, and it is plaintext by design (responses carry their own signatures and CMS seal).
+```
+
+That is the expected posture for an enclave, not a finding. (Before 0.3.0 the heading was printed with nothing under it.)
 
 ## Bundle Import Workflow
 
@@ -45,6 +70,8 @@ flowchart LR
     D --> E["Import: hoike import --bundle … --ca … --config …"]
     E --> F[Edge serves responses]
 ```
+
+A replayed older bundle is refused at the import step with a rollback error. That is the mechanism working, not a fault to clear: never reset state to make an import succeed.
 
 ### Step by Step
 
@@ -96,12 +123,26 @@ Always verify bundles before importing. `ahu verify` requires an explicit mode:
 | `ahu verify FILE --structure-only` | **Structure only.** Container structure and content digests; prints `Structure valid; authenticity not checked.` Never a basis for import decisions outside local demos. |
 | `ahu verify FILE --entries --config PATH` | As `--config`, plus checks each embedded OCSP response signature via the embedded responder keys. |
 
-```bash
-$ ahu verify bundle-epoch-42.ahu --config /etc/hoike/hoike.toml
-✓ CMS seal valid and trusted (signer: CN=OCSP Signer, O=Example Corp)
-✓ Epoch 42 — chain consistent
-✓ Manifest integrity OK (sha-256)
+```text
+$ ahu verify demo-ca.ahu --config /etc/hoike/hoike.toml
+Verifying demo-ca.ahu...
+  Header:           OK
+  Manifest parse:   OK
+  Index digest:     OK
+  Data digest:      OK
+  Sort order:       OK
+  Entry bounds:     OK
+  Entry count:      OK
+  Seal present:     yes
+
+  Manifest digest: 20f0c3b6d69d7e00069225bb645dffe98033c739a1ac7786b771872207cbc089
+  CMS seal:         authenticated
+  Signer SHA-256:   2cfea351262015a2f46c7cd27b07ef92a6d0024f854004945cd7554766ebec21
+
+Bundle authenticated. Installation eligibility not checked.
 ```
+
+"Installation eligibility not checked" means `ahu verify` does not consult the anti-rollback store: whether this epoch is acceptable on this edge is decided by `hoike import`.
 
 If verification fails, do **not** import the bundle. Investigate the cause — possible media corruption, tampering, or a stale bundle from the wrong signer.
 
@@ -109,13 +150,25 @@ If verification fails, do **not** import the bundle. Investigate the cause — p
 
 The edge binary is exactly the same regardless of how bundles arrive:
 
-- Via gossip pull from the signer
-- Via manual file copy (e.g., `scp`)
+- Via a shared volume or scheduled copy into `bundle_dir`
 - Via `hoike import` from removable media
 
 There is no compile-time flag, no special air-gap mode in the binary, and no runtime code-path divergence. The only difference is configuration: `gossip.enabled = false`.
 
 This means security auditors can verify a single binary for all deployment models.
+
+## Tested in CI
+
+Since 0.3.0 the whole offline path is exercised on every pull request, on both CI pipelines, by [`scripts/enclave-smoke.sh`](https://github.com/czinda/hoike/blob/main/scripts/enclave-smoke.sh). Starting from an empty directory and a default-feature build, it:
+
+1. generates a CA, two end-entity certificates, a CRL and a seal pair;
+2. signs a sealed bundle on the "signer side";
+3. carries the bundle and the seal certificate across a simulated gap;
+4. installs with `hoike import` and serves with no admin plane, no metrics listener, no source, no forwarding and no gossip.
+
+It then asserts: the installation was authenticated; `hoike check` reports the `None configured` posture above; **replaying an older generation is refused** by the anti-rollback store — the classic sneakernet failure; the responder answers `GOOD`, `REVOKED` and `unauthorized` correctly; `ahu verify` passes against the pin; and no private key material reached the enclave side. Releases cannot be published unless this job passes.
+
+You can run the same script against your own build as an acceptance test.
 
 ## Operational Considerations
 
@@ -142,7 +195,7 @@ If `state_db` is lost:
 
 ### Only Full, Uncompressed Bundles Are Served
 
-The serving profile admits **full, uncompressed bundles only**. Delta bundles, delta chains, tombstones, and compression are ahu format features that the serving path rejects at admission — an orphan delta never becomes durable state. If your signing side produces deltas, materialize them into a full bundle first:
+The serving profile admits **full, uncompressed bundles only**. Delta bundles, delta chains, tombstones, and compression are ahu format features that the serving path rejects at admission — an orphan delta never becomes durable state. hoike's own signer produces full bundles only (delta production is not implemented), so this matters only if another tool hands you deltas; materialize them into a full bundle first:
 
 ```sh
 ahu apply base.ahu delta.ahu -o merged.ahu \
@@ -151,11 +204,11 @@ ahu apply base.ahu delta.ahu -o merged.ahu \
   --input-signer-pin /etc/hoike/trust/seal-signer-2026.crt
 ```
 
-`ahu apply` produces an **unsigned** intermediate by default; sealing it requires the seal key pair and authenticated inputs (see [Seal Trust Policy](./seal-trust.md)). For air-gap transfers, the simplest posture remains transferring full bundles only — the size overhead buys operational simplicity.
+`ahu apply` produces an **unsigned** intermediate by default (with its own derived bundle ID, not the base's); sealing it requires the seal key pair and authenticated inputs (see [Seal Trust Policy](./seal-trust.md)). For air-gap transfers, the simplest posture remains transferring full bundles only — the size overhead buys operational simplicity.
 
 ### No Automatic Urgent Revocation
 
-In gossip-connected deployments, urgent revocations trigger immediate off-cycle bundle production and gossip notification. In air-gap mode, there is no notification channel. If an urgent revocation occurs:
+In connected deployments an urgent revocation triggers immediate off-cycle bundle production, and your distribution carries the new generation to the edges within minutes. Across an air gap there is no such path. If an urgent revocation occurs:
 
 1. The signer produces the off-cycle bundle as usual
 2. You must physically transfer it to the air-gapped network

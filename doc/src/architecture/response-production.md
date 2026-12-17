@@ -20,13 +20,17 @@ several consequences:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `batch_interval` | 1 hour | How often the signer produces a new generation |
-| `validity` | 24 hours | The `nextUpdate - thisUpdate` window |
-| `jitter` | Deterministic by entry_key | Per-entry stagger within the batch window |
+| `batch_interval` | 3600 (1 hour) | How often the signer produces a new generation |
+| `validity_secs` | 86400 (24 hours) | The base `nextUpdate - thisUpdate` window |
+| `jitter_secs` | 7200 (2 hours) | Upper bound of the per-certificate offset added to `nextUpdate` |
 
-The jitter is deterministic: it is derived from the entry key so that the
-same certificate always gets the same offset within a batch window. This
-prevents a mass-expiry event where all responses expire simultaneously.
+The jitter is deterministic: it is derived from a SHA-256 of the
+certificate serial, so the same certificate gets the same offset in every
+generation. It is added to `nextUpdate` only, so it can lengthen a
+response's window and never shorten it. This prevents a mass-expiry event
+where every response in a bundle expires at the same instant. No response
+outlives its source: every `nextUpdate` is capped at the revocation
+source's own `nextUpdate`.
 
 ```mermaid
 gantt
@@ -99,13 +103,19 @@ hoike follows RFC 9919 Section 5 and RFC 6960 for timestamp formatting:
 ### Validity computation
 
 ```
-thisUpdate = batch_start_time + jitter(entry_key)
-nextUpdate = thisUpdate + validity_duration
-producedAt = batch_start_time
+thisUpdate = generation_time
+nextUpdate = min(generation_time + validity_secs + jitter(serial),
+                 source.nextUpdate)
+producedAt = generation_time
 ```
 
-The `producedAt` field in the `ResponseData` is set to the batch start
-time, while `thisUpdate` per entry may be slightly later due to jitter.
+Every entry in a generation shares one `thisUpdate`; only `nextUpdate`
+varies. The bundle manifest records the envelope -- `this_update_min`,
+`next_update_min` and `next_update_max` -- and `ahu inspect` prints it,
+so `next_update_max - next_update_min` equals `jitter_secs` unless the
+source cap bites. The operational consequence (how long a signer may be
+down before responses expire) is worked through in the
+[Operations Runbook](../operator/operations.md).
 
 ## Dual CertID support
 
@@ -286,9 +296,12 @@ affects individual response size, bundle size, and network bandwidth:
    This does not reduce per-response size but reduces the signing workload
    and allows the signer to operate within HSM throughput constraints.
 
-3. **Delta distribution.** Instead of distributing a full bundle every
-   batch interval, distribute only the changes. For a stable certificate
-   population, delta bundles are orders of magnitude smaller than full
-   bundles. See [ahu Bundle Format](./ahu-format.md#delta-bundles).
+3. **Delta distribution** *(format-level; not produced by hoike today)*.
+   Instead of distributing a full bundle every batch interval, distribute
+   only the changes. The ahu format defines deltas and `ahu apply`
+   materializes them, but no hoike signer path generates one: every
+   generation is a full bundle. See
+   [ahu Bundle Format](./ahu-format.md#delta-bundles) and
+   [Delivery Status](../releases/delivery-status.md).
 
 For a detailed analysis, see [Post-Quantum Readiness](../compliance/pqc.md).

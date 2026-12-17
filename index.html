@@ -460,6 +460,8 @@
       .footer-grid { grid-template-columns: 1fr; gap: 1.5rem; }
       .stats-number { font-size: 3.5rem; }
       .hero-ctas { flex-direction: column; align-items: center; }
+      .nav-inner { flex-wrap: wrap; row-gap: 0.5rem; }
+      .nav-links { flex-wrap: wrap; gap: 0.25rem 1rem; }
     }
   </style>
 </head>
@@ -473,6 +475,7 @@
         <li><a href="/doc/">Docs</a></li>
         <li><a href="/doc/operator/configuration.html">Config</a></li>
         <li><a href="/doc/compliance/rfc-support.html">RFCs</a></li>
+        <li><a href="/doc/releases/release-notes.html">Releases</a></li>
         <li><a href="/api/">API</a></li>
         <li><a href="https://github.com/czinda/hoike">Source</a></li>
       </ul>
@@ -500,6 +503,12 @@
         <a href="/doc/quickstart/install.html" class="btn btn-primary">Get Started</a>
         <a href="https://github.com/czinda/hoike" class="btn btn-secondary">View on GitHub</a>
       </div>
+      <p class="hero-desc" style="font-size:0.95rem;margin-top:1.5rem;">
+        Current release: <a href="/doc/releases/release-notes.html"><strong>0.3.0</strong></a>
+        &mdash; release archives for four targets, a tested container image,
+        and an <a href="/doc/operator/operations.html">operations runbook</a>.
+        <a href="/doc/releases/delivery-status.html">What is and is not built &rarr;</a>
+      </p>
       <blockquote class="hero-metaphor">
         <strong>hoike</strong> (Hawaiian) &mdash; to show, to exhibit, to testify.
         An OCSP responder does exactly one thing: it testifies to the status of
@@ -539,8 +548,8 @@
         <div class="feature-card">
           <h3>Post-Quantum Ready</h3>
           <p>ML-DSA-44, ML-DSA-65, and ML-DSA-87 signing as first-class configurations,
-             not patches. Batching amortizes post-quantum signature size across
-             certificate buckets.</p>
+             not patches. Dual-algorithm bundles carry classical and
+             post-quantum responses side by side, so there is no flag day.</p>
         </div>
         <div class="feature-card">
           <h3>ahu Bundle Format</h3>
@@ -560,8 +569,10 @@
         <div class="feature-card">
           <h3>Air-Gap Ready</h3>
           <p>Bundles are sealed files that cross air gaps on removable media.
-             Enclave mode uses byte-identical code paths &mdash; only acquisition
-             differs. No gossip, no upstream, full functionality.</p>
+             An enclave node is an ordinary edge with no management plane &mdash;
+             byte-identical code, only acquisition differs. The whole offline
+             path (sign, carry, <code>hoike import</code>, serve) runs in CI on
+             every pull request.</p>
         </div>
         <div class="feature-card">
           <h3>Anti-Rollback</h3>
@@ -578,9 +589,11 @@
         </div>
         <div class="feature-card">
           <h3>SWIM Gossip</h3>
-          <p>Edge fleet coordination via the SWIM protocol (foca). Generation
-             announcements, membership tracking, and urgent revocation notices.
-             Gossip is never authoritative for status.</p>
+          <p>Fleet visibility via the SWIM protocol (foca): membership,
+             generation announcements, and a per-node view of which edges are
+             behind. Gossip does not carry bundles &mdash; distribution is a
+             shared volume, a copy job, or removable media &mdash; and it is
+             never authoritative for status.</p>
         </div>
         <div class="feature-card">
           <h3>Authenticated Gossip</h3>
@@ -590,9 +603,10 @@
         </div>
         <div class="feature-card">
           <h3>Key Rotation</h3>
-          <p>Monitors OCSP signing certificate expiry. Warns before deadline,
-             executes a configurable <code>rotation_command</code> for CA-specific
-             renewal. Delegated certs embedded per RFC 9919 &sect;3.2.2.</p>
+          <p>Checks the OCSP signing certificate before every generation.
+             Warns before the deadline and runs a configurable
+             <code>rotation_command</code> for CA-specific renewal. Delegated
+             certs embedded per RFC 9919 &sect;3.2.2.</p>
         </div>
         <div class="feature-card">
           <h3>Nonce Policies</h3>
@@ -655,14 +669,53 @@
           <h3>Admin API &amp; Web UI</h3>
           <p>REST admin API with RBAC (Administrator / Operator / Viewer). React +
              PatternFly 6 dashboard for bundle management, CA status, signing, and
-             OCSP query. Embeddable in the binary via <code>--features embed-webui</code>.</p>
+             OCSP query. Embedded in every 0.3.0 release archive and in the
+             container image.</p>
         </div>
         <div class="feature-card">
           <h3>Audit-Hardened</h3>
           <p>October 2026 promise-to-code audit closed all 12 findings:
              fail-closed bundle admission, seal/OCSP key separation, exclusive
-             state writers. <code>cargo audit</code> reports zero
-             vulnerabilities.</p>
+             state writers. <code>cargo audit</code> and <code>cargo deny</code>
+             gate every pull request; the audit reports zero vulnerabilities at
+             0.3.0.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Release Artifacts</h3>
+          <p>0.3.0 ships checksummed archives for x86-64 and arm64 Linux
+             (glibc), static x86-64 musl, and Apple silicon, built with TLS,
+             metrics, PKCS#11, the Dogtag adapter and the web UI. The container
+             image that is published is the exact image CI started, queried and
+             scanned. <a href="/doc/releases/artifacts.html">Which artifact runs where &rarr;</a></p>
+        </div>
+        <div class="feature-card">
+          <h3>Operations Runbook</h3>
+          <p>The signer outage budget, bundle distribution, failure triage by
+             load-failure reason, backup and restore, upgrade, key rotation and
+             measured capacity &mdash; written from running the release, not
+             from the design. <a href="/doc/operator/operations.html">Read the runbook &rarr;</a></p>
+        </div>
+        <div class="feature-card">
+          <h3>Monitoring &amp; Alerting</h3>
+          <p>Prometheus metrics on a dedicated listener, 17 shipped alert rules
+             with unit tests, and a Grafana dashboard. Bundle age, load
+             failures, routing collisions and completeness downgrades are all
+             first-class signals. <a href="/doc/operator/monitoring.html">Metrics and alerts &rarr;</a></p>
+        </div>
+        <div class="feature-card">
+          <h3>Deployment Packaging</h3>
+          <p>Sandboxed systemd units for edge, signer and combined profiles,
+             a two-tier compose example, and a distroless non-root image.
+             Unit sandboxing is held by a CI exposure ceiling.
+             <a href="/doc/operator/deployment.html">Packaging &rarr;</a></p>
+        </div>
+        <div class="feature-card">
+          <h3>Bundle Identity</h3>
+          <p>Every generation carries a unique bundle ID that shows up in
+             <code>ahu inspect</code>, <code>hoike check</code>, the admin API
+             and the audit log &mdash; so &ldquo;the file on this edge&rdquo;
+             and &ldquo;the generation the signer produced&rdquo; can be
+             matched during an incident.</p>
         </div>
       </div>
     </div>
@@ -675,7 +728,7 @@
     <div class="container">
       <div class="section-header">
         <h2 class="section-title">Up and Running in Minutes</h2>
-        <p class="section-subtitle">Sign a bundle, inspect it, start the responder.</p>
+        <p class="section-subtitle">Sign a bundle, inspect it, start the responder, ask it a question. Abridged output from hoike 0.3.0.</p>
       </div>
       <div class="terminal">
         <div class="terminal-bar">
@@ -684,32 +737,43 @@
           <span class="terminal-dot"></span>
           <span class="terminal-title">terminal</span>
         </div>
-        <div class="terminal-body"><code><span class="prompt">$</span> <span class="cmd">hoike sign</span> <span class="flag">--ca enterprise-ca --crl revoked.crl --demo-key -o bundle.ahu</span>
+        <div class="terminal-body"><code><span class="prompt">$</span> <span class="cmd">hoike sign</span> <span class="flag">--ca demo-ca --crl ca.crl --issuer ca.crt --good-serials good-serials.txt \</span>
+    <span class="flag">--signing-key ocsp.key --seal-key seal.key --seal-cert seal.crt -o demo-ca.ahu</span>
 
-<span class="info"> INFO</span> <span class="log">hoike::sign: reading CRL from 'revoked.crl' (42 entries)</span>
-<span class="info"> INFO</span> <span class="log">hoike::sign: signing with ecdsa-p256, epoch 1</span>
-<span class="info"> INFO</span> <span class="log">hoike::sign: wrote bundle.ahu (42 good, 3 revoked, 84 index entries)</span>
+<span class="info"> INFO</span> <span class="log">hoike: snapshot loaded ca="demo-ca" revoked=1 good=2 sig_alg=ecdsa-p256</span>
+<span class="log">Bundle size: 2749 bytes</span>
+<span class="log">  Entries:           6</span>
+<span class="log">  Avg response size: 458 bytes</span>
+<span class="log">  Output:            demo-ca.ahu</span>
 
-<span class="prompt">$</span> <span class="cmd">ahu inspect</span> <span class="flag">bundle.ahu</span>
+<span class="prompt">$</span> <span class="cmd">ahu inspect</span> <span class="flag">demo-ca.ahu</span>
 
-<span class="log">format    : ahu v1</span>
-<span class="log">producer  : hoike 0.2.0</span>
-<span class="log">epoch     : 1</span>
-<span class="log">scope     : enterprise-ca (partial)</span>
-<span class="log">algorithm : ecdsa-p256</span>
-<span class="log">entries   : 84 (42 good, 3 revoked, dual CertID)</span>
-<span class="log">size      : 48.2 KB</span>
+<span class="log">═══ ahu bundle ═══</span>
+<span class="log">  Format:         0.1</span>
+<span class="log">  Bundle ID:      01a281f0-ccb1-775e-9c1b-46417d670ce0</span>
+<span class="log">  Producer:       hoike-cli</span>
+<span class="log">  Type:           full</span>
+<span class="log">  Entry count:    6</span>
+<span class="log">  ...</span>
+<span class="log">── CA Scopes (2) ──</span>
+<span class="log">    epoch:              1</span>
+<span class="log">    completeness:       partial</span>
 
 <span class="prompt">$</span> <span class="cmd">hoike serve</span> <span class="flag">--config hoike.toml</span>
 
-<span class="info"> INFO</span> <span class="log">hoike: loading config from 'hoike.toml'</span>
-<span class="info"> INFO</span> <span class="log">hoike::core: loaded CA 'enterprise-ca' (45 entries, epoch 1)</span>
-<span class="info"> INFO</span> <span class="log">hoike::server: OCSP responder listening on 0.0.0.0:2560</span>
+<span class="info"> INFO</span> <span class="log">hoike_core::admission: CMS seal authenticated against configured trust policy</span>
+<span class="info"> INFO</span> <span class="log">hoike_core::router: bundle admitted entry_count=6 producer=hoike-cli scopes=2</span>
+<span class="info"> INFO</span> <span class="log">hoike: hoike OCSP responder starting listen=127.0.0.1:2560 mode="edge"</span>
 
-<span class="prompt">$</span> <span class="cmd">hoike query</span> <span class="flag">--url http://localhost:2560 --serial 0A1B2C \</span>
-    <span class="flag">--issuer-name-b64 ... --issuer-key-b64 ...</span>
+<span class="prompt">$</span> <span class="cmd">hoike query</span> <span class="flag">--url http://127.0.0.1:2560 --cert ee3.crt --issuer ca.crt</span>
 
-<span class="info"> INFO</span> <span class="log">hoike::query: status=good, sig=ecdsa-p256, nextUpdate=2026-12-15</span></code></div>
+<span class="log">── Response ──</span>
+<span class="log">  HTTP status: 200 OK</span>
+<span class="log">  OCSP status: Successful</span>
+<span class="log">  Algorithm:   ecdsa-p256-sha256</span>
+<span class="log">  Responses:   2</span>
+<span class="log">    [0] Status: REVOKED</span>
+<span class="log">    [1] Status: REVOKED</span></code></div>
       </div>
       <a href="/doc/quickstart/first-bundle.html" class="terminal-link">Read the full quickstart guide &rarr;</a>
     </div>
@@ -721,11 +785,13 @@
   <section class="stats-callout">
     <div class="container">
       <div class="stats-number">8</div>
-      <p class="stats-label">RFCs and standards. 382 tests. 20 conformance assertions.</p>
+      <p class="stats-label">RFCs and standards. 394 tests. 20 conformance assertions.</p>
       <p class="stats-desc">
         Full OCSP protocol with pre-signed response production, HTTP caching profile,
-        nonce handling rules, and AIA discovery. Every protocol claim validated by
-        wire-format conformance tests against OpenSSL and Go clients.
+        nonce handling rules, and AIA discovery. Every protocol claim is backed by
+        a wire-format conformance test that runs on each pull request. Passing
+        tests are not qualification: see
+        <a href="/doc/releases/delivery-status.html">what has and has not been qualified</a>.
       </p>
       <ul class="compliance-list">
         <li><strong>RFC 6960</strong> OCSP</li>
@@ -752,24 +818,49 @@
       <div class="quickstart-grid">
         <div class="quickstart-card">
           <p class="qs-label">Container</p>
-          <code><span class="comment"># Pull pre-built image (x86_64 + arm64)</span>
-<span class="cmd">podman pull</span> <span class="flag">ghcr.io/czinda/hoike:0.2.0</span>
+          <code><span class="comment"># linux/amd64, distroless, runs as uid 65532</span>
+<span class="cmd">podman pull</span> <span class="flag">ghcr.io/czinda/hoike:0.3.0</span>
 
+<span class="comment"># State is never created implicitly: initialize once</span>
 <span class="cmd">podman run</span> --rm \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
+  -v ./state:/var/lib/hoike/state \
+  ghcr.io/czinda/hoike:0.3.0 <span class="flag">init-state</span> \
+  --config /etc/hoike/hoike.toml
+
+<span class="cmd">podman run</span> -d -p <span class="flag">2560</span>:2560 \
+  -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./bundles:/var/lib/hoike/bundles:ro \
-  -p <span class="flag">2560</span>:2560 \
-  ghcr.io/czinda/hoike:0.2.0</code>
+  -v ./state:/var/lib/hoike/state \
+  ghcr.io/czinda/hoike:0.3.0</code>
+        </div>
+        <div class="quickstart-card">
+          <p class="qs-label">Release archive</p>
+          <code><span class="comment"># Also: aarch64 gnu, x86_64 musl, aarch64 macOS</span>
+V=<span class="flag">v0.3.0</span>; T=<span class="flag">x86_64-unknown-linux-gnu</span>
+B=https://github.com/czinda/hoike/releases
+
+<span class="cmd">curl</span> -fLO $B/download/$V/hoike-$V-$T.tar.gz
+<span class="cmd">curl</span> -fLO $B/download/$V/hoike-$V-$T.tar.gz.sha256
+<span class="cmd">sha256sum</span> -c hoike-$V-$T.tar.gz.sha256
+<span class="cmd">tar</span> -xzf hoike-$V-$T.tar.gz
+
+<span class="cmd">./hoike</span> <span class="flag">--version</span>    <span class="comment"># hoike 0.3.0</span>
+<span class="comment"># gnu archives need glibc 2.38+; musl is static</span></code>
         </div>
         <div class="quickstart-card">
           <p class="qs-label">Build from source</p>
           <code><span class="cmd">git clone</span> <span class="flag">https://github.com/czinda/hoike</span>
-<span class="cmd">cd</span> hoike
+<span class="cmd">cd</span> hoike &amp;&amp; <span class="cmd">git checkout</span> <span class="flag">v0.3.0</span>
 
-<span class="cmd">cargo build</span> --release
-<span class="comment"># Two binaries: hoike (~8 MB) and ahu (~1 MB)</span>
-<span class="cmd">cargo run</span> --release -p hoike-cli -- \
-  <span class="flag">serve --config</span> hoike.toml</code>
+<span class="comment"># Default features: no TLS, metrics, HSM or UI</span>
+<span class="cmd">cargo build</span> --release --locked
+<span class="comment"># hoike ~13 MB, ahu ~3 MB (x86-64 Linux)</span>
+
+<span class="comment"># The shipped feature set (~19 MB) adds them:</span>
+(<span class="cmd">cd</span> webui &amp;&amp; npm ci &amp;&amp; npm run build)
+<span class="cmd">cargo build</span> --release --locked --features \
+  <span class="flag">tls,metrics,pkcs11,dogtag-sync,embed-webui</span></code>
         </div>
       </div>
     </div>
@@ -782,7 +873,7 @@
     <div class="container">
       <div class="section-header">
         <h2 class="section-title">Architecture</h2>
-        <p class="section-subtitle">A Cargo workspace with six crates. The signer holds keys; the edge serves bytes.</p>
+        <p class="section-subtitle">A Cargo workspace with six crates. The signer holds keys; the edge serves bytes. Bundles reach the edges by shared volume, copy job or removable media; gossip carries announcements and membership, not bundles.</p>
       </div>
       <div class="arch-diagram">   <span class="dim">revocation source</span>            <span class="hl">SIGNER TIER</span>
    <span class="dim">(CRL, 389 DS syncrepl)</span>  ────▶  <span class="hl">batch signs</span>
@@ -825,11 +916,11 @@
         </div>
         <div class="feature-card">
           <h3>hoike-sign</h3>
-          <p>CRL + syncrepl adapters, OCSP response &amp; CMS seal creation, PKCS#11, ML-DSA bridge, live nonce signing, key rotation.</p>
+          <p>CRL + 389 DS adapters, SQL issuance mirror, OCSP response &amp; CMS seal creation, PKCS#11, ML-DSA bridge, live nonce signing, key rotation.</p>
         </div>
         <div class="feature-card">
           <h3>hoike-server</h3>
-          <p>HTTP handlers via axum. Nonce policy dispatch, live signing, forward proxy. Admin API with RBAC auth. React webui (PatternFly 6).</p>
+          <p>HTTP handlers via axum. Nonce policy dispatch, live signing, forward proxy. Admin API with RBAC auth, Prometheus metrics, audit log. React webui (PatternFly 6).</p>
         </div>
         <div class="feature-card">
           <h3>hoike-gossip</h3>
@@ -856,6 +947,10 @@
           <ul>
             <li><a href="/doc/">Documentation</a></li>
             <li><a href="/doc/operator/configuration.html">Configuration</a></li>
+            <li><a href="/doc/operator/operations.html">Operations Runbook</a></li>
+            <li><a href="/doc/releases/release-notes.html">Release Notes</a></li>
+            <li><a href="/doc/releases/artifacts.html">Release Artifacts</a></li>
+            <li><a href="/doc/releases/delivery-status.html">Delivery Status</a></li>
             <li><a href="/doc/compliance/rfc-support.html">RFC Compliance</a></li>
             <li><a href="/api/">API Reference</a></li>
           </ul>

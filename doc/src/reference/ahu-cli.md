@@ -12,7 +12,12 @@ ahu [OPTIONS] <COMMAND>
 
 | Option | Description |
 |--------|-------------|
-| `--help` | Print help |
+| `-h`, `--help` | Print help |
+| `-V`, `--version` | Print the version (`ahu 0.3.0`). Added in 0.3.0. |
+
+The `ahu` binary ships next to `hoike` in every
+[release archive](../releases/artifacts.md) and in the container image
+(`/usr/local/bin/ahu`).
 
 ---
 
@@ -32,25 +37,97 @@ ahu inspect <FILE>
 
 ### Description
 
-Reads the bundle's CBOR manifest and prints a human-readable summary
-including:
+Reads the bundle's CBOR manifest and prints a human-readable summary:
 
-- **CA label** and scope identifier
-- **Epoch** number
-- **Signature algorithm** used for OCSP responses
-- **Entry count** (total number of pre-signed responses)
-- **CertID compatibility** mode (dual, sha256, sha1)
-- **Timestamps** (production time, thisUpdate, nextUpdate)
-- **Bundle size** on disk
+- **Bundle ID** -- the identity of this generation (see below)
+- **Producer**, creation time, bundle type (`full` or `delta`) and entry
+  count
+- **Window** -- `produced_at`, `this_update_min`, `next_update_min`,
+  `next_update_max` as Unix seconds
+- **Integrity** -- the index and data digests the seal covers
+- **Continuity** -- delta chain length (and the base it applies to, for a
+  delta)
+- **CA scopes** -- one per CertID hash algorithm, each with the issuer
+  name/key hashes, **epoch**, ResponderID and **completeness**
+  (`partial` or `authoritative-complete`)
+- **Layout** -- byte ranges of header, manifest, seal, index and data
 
-This command does not verify the bundle's integrity -- use `ahu verify`
-for that.
+This command does not verify the bundle's integrity or authenticate its
+seal -- use `ahu verify` for that. It needs no configuration and no
+running server.
 
 ### Example
 
 ```sh
-ahu inspect /var/lib/hoike/bundles/enterprise.ahu
+ahu inspect /var/lib/hoike/bundles/demo-ca.ahu
 ```
+
+```text
+═══ ahu bundle ═══
+  File:           /var/lib/hoike/bundles/demo-ca.ahu
+  Format:         0.1
+  Bundle ID:      01a281f0-ccb1-775e-9c1b-46417d670ce0
+  Producer:       hoike-cli
+  Created:        1797476371 (epoch)
+  Type:           full
+  Entry count:    6
+  Index records:  6
+
+── Window ──
+  produced_at:      1797476371
+  this_update_min:  1797476371
+  next_update_min:  1797562771
+  next_update_max:  1797569971
+
+── Integrity ──
+  index_digest: fcb8117fb049d8d216532616abe42c783b5edfc8fa4afff37872c9ec81f7e25e
+  data_digest:  d1b53fbfe7ed5303bfd36131a92c992c1475f8267cd9404add073cfa030365f0
+
+── Continuity ──
+  chain_length: 0
+
+── CA Scopes (2) ──
+  [0]
+    hash_algorithm:     608648016503040201
+    issuer_name_hash:   0df513e0fb8843980f1bc3e3259a6720da9e74f77d172e880e26e4d86666bf86
+    issuer_key_hash:    f84b96e80da5aad9ae56c006606c4c8f8bf5136104f89be54284549fe5f7094e
+    epoch:              1
+    responder_id:       475cf41faf5fe480fda9969f6b9a2fbc2bfb31b9 (byKey)
+    signature_alg:
+    completeness:       partial
+  [1]
+    hash_algorithm:     2b0e03021a
+    ...
+
+── Layout ──
+  header:   0..64
+  manifest: 64..408 (344 bytes)
+  seal:     408..1116 (708 bytes)
+  index:    1116..1404 (288 bytes, 6 records)
+  data:     1404..2747 (1343 bytes)
+```
+
+Two scopes for one CA is normal: the default `certid_compat = "dual"`
+publishes every certificate under both its SHA-256 and SHA-1 CertID, so
+the bundle carries three certificates as six entries.
+
+### Bundle ID
+
+Since 0.3.0 every generation carries a unique **Bundle ID**, and the same
+value appears in `hoike check`, the admin API (`bundle_id` on
+`/api/admin/bundles` and in the on-demand sign response), the web UI
+bundle table, and the `signer_generation`, `bundle_install` and
+`bundle_install_committed` audit events. It is the handle that ties "the file on
+this edge" to "the generation the signer produced at 14:02".
+
+| Produced by | Identity |
+|-------------|----------|
+| `hoike sign`, the signer loop, on-demand signing | A fresh UUIDv7 (time-ordered) per generation |
+| `ahu apply` | A UUIDv8 derived from the delta-chain head digest -- the materialized result gets its own identity instead of inheriting the base's, and two nodes applying the same chain derive the same ID |
+
+Before 0.3.0 the field was all zeros (`00000000-0000-0000-0000-000000000000`).
+Bundles produced by 0.2.0 still load; they simply show the nil ID until
+the signer's next generation replaces them.
 
 ---
 
@@ -242,7 +319,16 @@ The output bundle:
   from the deltas applied
 - Is sealed over the merged content when seal material is provided;
   otherwise unsigned
-- Carries the epoch from the last delta applied
+- Carries an epoch one above the highest epoch seen in the base and the
+  applied deltas, so it always advances past its inputs
+- Carries its **own Bundle ID** (0.3.0): a UUIDv8 derived from the
+  delta-chain head digest, not a copy of the base bundle's ID
+
+> **hoike does not generate delta bundles.** The format, `ahu diff`,
+> `ahu apply` and the admin apply route all handle deltas, but no signer
+> path produces one today -- every generation hoike signs is a full
+> bundle. `ahu apply` is exercised by the test suite against constructed
+> deltas. See [Delivery Status](../releases/delivery-status.md).
 
 ### Example
 

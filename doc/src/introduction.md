@@ -37,10 +37,13 @@ signed `unknown` responses for never-issued serials when the CA's scope
 is authoritative-complete. The signer can run in a hardened enclave, an
 HSM-attached host, or an air-gapped machine.
 
-**Edge** -- receives ahu bundles (via gossip, push, or manual import) and
-serves the pre-signed responses to OCSP clients. Edge nodes are stateless
-and keyless. They load the bundle into memory and return the appropriate
-pre-signed bytes with zero cryptographic work at request time. Serving
+**Edge** -- receives ahu bundles (by a shared volume, a file transfer, or
+manual import -- distribution is the operator's choice; gossip announces
+new generations but does not carry or fetch bundles) and serves the
+pre-signed responses to OCSP clients. Edge nodes are keyless and share no
+state with each other; each keeps only its own anti-rollback record. They
+load the bundle into memory and return the appropriate pre-signed bytes
+with zero cryptographic work at request time. Serving
 nodes hot-reload the bundle directory on a poll loop (anti-rollback
 checks, atomic swap); a failed reload keeps the previous generation
 serving.
@@ -107,9 +110,37 @@ hoike implements or targets these RFCs:
 - **Memory mapping**: memmap2
 - **Gossip**: foca (SWIM protocol)
 
+## Current release
+
+The current release is **0.3.0** (2026-12-16). It publishes four binary
+archives and a container image (`ghcr.io/czinda/hoike:0.3.0`), all built with
+the full management plane: admin TLS, Prometheus metrics, PKCS#11, the 389 DS
+source and the embedded web UI. Alongside the software it ships what an
+operator needs to run it:
+
+- an [Operations Runbook](./operator/operations.md) -- outage budget,
+  backup and restore, upgrade, failure triage, capacity figures;
+- [Deployment Packaging](./operator/deployment.md) -- hardened systemd
+  units, an RPM spec, a two-tier compose example and the container image;
+- [Monitoring and Alerting](./operator/monitoring.md) -- 17 Prometheus
+  alerts with unit tests and a Grafana dashboard.
+
+See the [Release Notes](./releases/release-notes.md) for what changed and
+[Release Artifacts](./releases/artifacts.md) for which download runs on
+which host.
+
+## What is and is not built
+
+This documentation describes what runs today. The design also describes
+things that are **not** implemented -- delta generation, gossip
+pull-on-announce, signer election, CRL retrieval over HTTP -- and nothing
+here has been qualified against production 389 DS, a hardware HSM, or
+OCSP clients other than OpenSSL. [Delivery Status](./releases/delivery-status.md)
+keeps the honest ledger.
+
 ## What's next
 
-Head to the [Quick Start](./quickstart/install.md) to build hoike from
-source and create your first OCSP responder, or jump to the
+Head to the [Quick Start](./quickstart/install.md) to install hoike and
+create your first OCSP responder, or jump to the
 [Architecture Overview](./architecture/overview.md) for a deeper look at
 how the pieces fit together.

@@ -1,6 +1,6 @@
 # FIPS 140-3 Status
 
-**hoike 0.2.0 does not run inside a validated cryptographic module.** Products are not themselves FIPS validated — cryptographic modules are — so the accurate claim for any release of hoike is whether it *uses* validated modules for every approved operation. Today it does not, except where signing is delegated to a validated HSM. This page states exactly where each cryptographic operation executes today, what the target architecture is, and what a deployment can and cannot claim in the meantime.
+**hoike 0.3.0 does not run inside a validated cryptographic module.** Products are not themselves FIPS validated — cryptographic modules are — so the accurate claim for any release of hoike is whether it *uses* validated modules for every approved operation. Today it does not, except where signing is delegated to a validated HSM. This page states exactly where each cryptographic operation executes today, what the target architecture is, and what a deployment can and cannot claim in the meantime.
 
 ## Current status
 
@@ -21,7 +21,7 @@ Enabling `aws-lc-rs`'s FIPS feature would move only the TLS and RSA-verification
 
 ## What a deployment can claim today
 
-- **Signing keys held in a validated HSM, signatures produced by the HSM.** With `signing_key.type = "pkcs11"` the OCSP signature itself is generated inside the HSM's validated boundary. The digest over the response (`SHA-256`) is still computed in software before the mechanism call, so this is a partial claim; state it that way.
+- **Signing keys held in a validated HSM, signatures produced by the HSM.** With `signing_key.type = "pkcs11"` the OCSP signature itself is generated inside the HSM's validated boundary. The digest over the response (`SHA-256`) is still computed in software before the mechanism call, so this is a partial claim; state it that way. Of the published 0.3.0 artifacts, the two glibc archives and the container image can load a PKCS#11 module; the static musl archive cannot (`Dynamic loading not supported`) — see [Release Artifacts](../releases/artifacts.md).
 - **No claim** for software keys, the seal, gossip, admin authentication, or TLS.
 
 ## Target architecture

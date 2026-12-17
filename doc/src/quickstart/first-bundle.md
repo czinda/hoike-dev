@@ -82,6 +82,21 @@ done > good-serials.txt
 cat good-serials.txt
 ```
 
+Without this file a CRL-backed bundle can only answer `revoked` or
+`unauthorized`: a CRL lists revocations, not issuances, so hoike has no
+way to know that a serial it has never seen is a valid certificate.
+`--good-serials` is a CLI-only input; there is no configuration key for
+it. A signer running as a service gets positive issuance from a 389 DS
+source instead (see [Revocation Sources](../operator/revocation-sources.md)).
+
+> **Use the CA's own hex form.** If a serial is revoked on the CRL and
+> also appears in this file, revocation wins -- provided the two are
+> byte-identical. The same serial written with different zero-padding
+> (`0A` versus `000A`) is treated as a second entry for the same
+> certificate: `hoike sign` succeeds, and the bundle is then rejected at
+> load with `duplicate entry key`. `openssl x509 -noout -serial`, as
+> above, produces the right form.
+
 ## 4. Sign an ahu bundle
 
 Now use `hoike sign` to produce the bundle:
@@ -136,9 +151,31 @@ Use `ahu inspect` to examine the bundle metadata:
 ahu inspect demo-ca.ahu
 ```
 
-You should see output showing the manifest (CA label, epoch, entry count,
-signature algorithm, timestamps) and a summary of the scopes and response
-counts.
+```text
+═══ ahu bundle ═══
+  File:           demo-ca.ahu
+  Format:         0.1
+  Bundle ID:      01a281f0-ccb1-775e-9c1b-46417d670ce0
+  Producer:       hoike-cli
+  Type:           full
+  Entry count:    6
+  Index records:  6
+
+── CA Scopes (2) ──
+  [0]
+    hash_algorithm:     608648016503040201
+    issuer_name_hash:   0df513e0fb8843980f1bc3e3259a6720da9e74f77d172e880e26e4d86666bf86
+    issuer_key_hash:    f84b96e80da5aad9ae56c006606c4c8f8bf5136104f89be54284549fe5f7094e
+    epoch:              1
+    completeness:       partial
+  ...
+```
+
+(Abridged.) Six entries: three certificates, each indexed under both a
+SHA-256 and a SHA-1 CertID -- hence two CA scopes. The **Bundle ID** is a
+UUIDv7 assigned when the bundle is produced; every generation gets its own,
+and it is the value to quote when you need to say exactly which bundle a
+node is serving. Your hashes and ID will differ.
 
 ## 6. Verify the bundle
 
