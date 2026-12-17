@@ -71,8 +71,11 @@ openssl ca -config openssl.cnf -gencrl \
 
 ## 3. Create a good-serials file
 
-hoike needs to know which serial numbers should be marked as "good." Extract
-the serial numbers from the non-revoked certificates:
+hoike needs to know which serial numbers should be marked as "good." A CRL
+lists only revocations, so without this file the responder could answer
+only `revoked` or `unauthorized` -- every valid certificate would come back
+`unauthorized`. Extract the serial numbers from the non-revoked
+certificates:
 
 ```sh
 for i in 1 2; do
@@ -81,6 +84,11 @@ done > good-serials.txt
 
 cat good-serials.txt
 ```
+
+Write serials in the form `openssl x509 -noout -serial` prints them, as
+above. A serial that is also on the CRL resolves to revoked, but the same
+serial with different zero-padding (`0A` versus `000A`) produces a
+duplicate entry that the server rejects at load.
 
 ## 4. Sign an ahu bundle
 
@@ -121,7 +129,7 @@ key, seals the bundle with the seal key, and packages everything into
 | `--signing-key` | `ocsp.key` | PKCS#8 signing key file (or use `--demo-key` for testing) |
 | `--seal-key` | `seal.key` | PKCS#8 P-256 key for the CMS bundle seal; paired with `--seal-cert` (pass both or neither) |
 | `--seal-cert` | `seal.crt` | PEM or DER seal certificate matching the seal key |
-| `--sig-alg` | `ecdsa-p256` | Signature algorithm (also: `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`) |
+| `--sig-alg` | `ecdsa-p256` | Signature algorithm (also `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`; from 0.3.1 also `ecdsa-p384`, `ecdsa-p521`, `rsa-pkcs1-sha256\|384\|512` and `rsa-pss-sha256\|384\|512`). The key file's type must match |
 | `--certid-compat` | `dual` | Produce both SHA-256 and SHA-1 CertID entries |
 | `--epoch` | `1` | Monotonic epoch number for anti-rollback |
 | `--issuer` | `ca.crt` | Issuer certificate (PEM or DER) for automatic CertID computation |
@@ -136,9 +144,25 @@ Use `ahu inspect` to examine the bundle metadata:
 ahu inspect demo-ca.ahu
 ```
 
-You should see output showing the manifest (CA label, epoch, entry count,
-signature algorithm, timestamps) and a summary of the scopes and response
-counts.
+The output starts with the bundle's identity and summary:
+
+```
+═══ ahu bundle ═══
+  File:           demo-ca.ahu
+  Format:         <major>.<minor>
+  Bundle ID:      <UUID>
+  Producer:       <producer id>
+  Created:        <unix time> (epoch)
+  Type:           full
+  Entry count:    <n>
+  Index records:  <n>
+```
+
+followed by the validity window, integrity digests, continuity, and the CA
+scopes (issuer name and key hashes, epoch, responder ID, signature
+algorithm, completeness). The `Bundle ID` is a UUIDv7 the signer assigns to
+each generation; the same id appears in audit events and the admin API, so
+you can trace this exact bundle once it is deployed.
 
 ## 6. Verify the bundle
 

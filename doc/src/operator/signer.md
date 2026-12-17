@@ -5,7 +5,7 @@ The signer is the security-critical half of hoike's split architecture. It holds
 ```mermaid
 flowchart LR
     CRL[CRL / Dogtag] -->|revocation state| S[Signer]
-    S -->|ahu bundle| G[Gossip / Export]
+    S -->|ahu bundle| G[Shared volume / copy / media]
     G --> E1[Edge 1]
     G --> E2[Edge 2]
     G --> EN[Edge N]
@@ -21,7 +21,7 @@ mode   = "signer"
 listen = "0.0.0.0:2560"
 ```
 
-In signer mode, hoike does **not** serve OCSP responses to clients directly. Its job is to produce ahu bundles and distribute them to edge nodes (via gossip, manual copy, or scheduled fetch).
+In signer mode, hoike does **not** serve OCSP responses to clients directly. Its job is to produce ahu bundles; getting them to edge nodes is your choice — a shared read-only volume, `rsync`, an artifact store, or removable media. Gossip announces new generations but does not carry them: automatic pull-on-announce is designed but **not implemented**.
 
 ## Revocation Sources
 
@@ -60,7 +60,7 @@ bind_dn          = "cn=Directory Manager"
 bind_password_env = "HOIKE_LDAP_PASSWORD"
 ```
 
-The adapter performs an initial full refresh, then uses the sync cookie for incremental updates. Directories that do not expose the RFC 4533 Sync Request control (such as stock 389 DS) fall back to one full poll per batch — see [Revocation Sources](./revocation-sources.md#full-poll-fallback). Certificate statuses are mapped: `VALID`→Good, `REVOKED`→Revoked (with reason/time), `REVOKED_EXPIRED`→Revoked, `EXPIRED`/`INVALID`→skipped.
+The adapter performs an initial full refresh, then uses the sync cookie for incremental updates. Directories that do not expose the RFC 4533 Sync Request control (such as stock 389 DS) fall back to one full poll per batch — see [Revocation Sources](./revocation-sources.md#change-feeds). Certificate statuses are mapped: `VALID`→Good, `REVOKED`→Revoked (with reason/time), `REVOKED_EXPIRED`→Revoked, `EXPIRED`/`INVALID`→skipped.
 
 ## Batch Production
 
@@ -95,13 +95,15 @@ The **outage budget** is the maximum time the signer can be offline before edge 
 outage_budget = validity_secs − batch_interval
 ```
 
-With defaults: **86400 − 3600 = 82800 seconds (23 hours)**. This is the single most important number for capacity planning. If the signer goes down, edge nodes continue serving the last bundle until `nextUpdate` passes.
+With defaults: **86400 − 3600 = 82800 seconds (23 hours)**. This is the single most important number for capacity planning: it is how long the signer, the CA database, the directory server and the operator can all be unavailable before relying parties start seeing expired responses. If the signer goes down, edge nodes continue serving the last bundle until `nextUpdate` passes.
 
-To increase the outage budget, increase `validity_secs` — but longer validity means revocation information takes longer to propagate. This is a fundamental trade-off.
+Two factors move the real figure. `jitter_secs` only ever *extends* individual responses' windows, so the formula is the floor, not the average. And a bundle's window is capped by the source's own `nextUpdate`: a CRL issued with a 6-hour `nextUpdate` caps the budget at 6 hours regardless of `validity_secs`.
+
+To increase the outage budget, increase `validity_secs` — but longer validity means a response signed before a revocation can be answered `good` for longer. Pick `validity_secs` for outage tolerance and rely on [urgent revocation](#urgent-revocation) for revocation latency. Write the computed budget into your runbook and alert on `hoike_bundle_next_update_seconds` crossing a fraction of it; see the [Operations Runbook](operations.md).
 
 ### Jitter
 
-The `jitter_secs` key bounds a random offset added to each response's `nextUpdate`. This prevents all responses in a bundle from expiring at exactly the same instant, which would cause a cache stampede at relying parties. Jitter is bounded by the source's own `nextUpdate` and can shorten a response's window, never extend it.
+The `jitter_secs` key bounds a per-certificate offset added to each response's `nextUpdate`. The offset is deterministic — derived from a hash of the serial — so a certificate gets the same offset in every generation. This prevents all responses in a bundle from expiring at exactly the same instant, which would cause a cache stampede at relying parties. Jitter only ever extends a response's window, and the result is capped by the source's own `nextUpdate`. `ahu inspect` shows the spread: `next_update_max − next_update_min` equals `jitter_secs` when the source does not cap it.
 
 ## Signing Configuration
 
@@ -116,7 +118,7 @@ type = "file"
 path = "/etc/hoike/ocsp-signing.key"
 ```
 
-**PKCS#11 HSM** (requires `--features pkcs11`):
+**PKCS#11 HSM** (requires `--features pkcs11`; see [PKCS#11 / HSM Support](#pkcs11--hsm-support)):
 ```toml
 [ca.signing_key]
 type        = "pkcs11"
@@ -125,8 +127,6 @@ token_label = "hoike-partition"
 key_label   = "ocsp-signing"
 pin_env     = "HOIKE_HSM_PIN"
 ```
-
-Omit `pin` and `pin_env` to prompt interactively at startup (recommended for production). Documented HSM module paths: Thales Luna, Entrust nShield, Utimaco CryptoServer, FutureX Vectera, Kryoptic (testing).
 
 **Demo key** (testing only — produces a warning):
 ```toml
@@ -144,16 +144,20 @@ label          = "enterprise-issuing-01"
 responder_cert = "/etc/hoike/ocsp-responder.pem"
 ```
 
-The responder certificate must have `id-kp-OCSPSigning` EKU and be issued by the CA.
+The responder certificate must have `id-kp-OCSPSigning` EKU and be issued by the CA, and it must certify the signing key actually configured. Since 0.3.1 this is enforced: a `responder_cert` that does not certify a file-based signing key fails the signing pass (earlier releases embedded the mismatched certificate and produced responses relying parties could not verify), and for a PKCS#11 key the startup probe and `hoike check` refuse it.
 
 ### Signature Algorithms
 
-| Algorithm    | Type           | Notes                              |
-|--------------|----------------|------------------------------------|
-| `ecdsa-p256` | Classical      | Default; widely supported          |
-| `ml-dsa-44`  | Post-quantum   | NIST FIPS 204, security level 2    |
-| `ml-dsa-65`  | Post-quantum   | NIST FIPS 204, security level 3    |
-| `ml-dsa-87`  | Post-quantum   | NIST FIPS 204, security level 5    |
+| `sig_alg` | Key | File | PKCS#11 | Demo |
+|-----------|-----|------|---------|------|
+| `ecdsa-p256` (default) | EC P-256 | yes | yes | yes |
+| `ecdsa-p384` | EC P-384 | yes | yes | no |
+| `ecdsa-p521` | EC P-521 | yes | yes | no |
+| `rsa-pkcs1-sha256`, `-sha384`, `-sha512` | RSA 2048–8192 | yes | yes | no |
+| `rsa-pss-sha256`, `-sha384`, `-sha512` | RSA 2048–8192 | yes | yes | no |
+| `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` | ML-DSA (FIPS 204) | yes | yes | yes |
+
+The ECDSA P-384/P-521 and RSA rows are new in 0.3.1. A "no" is refused at configuration validation; hoike never substitutes a different algorithm, or a software key for a hardware one.
 
 ```toml
 [[ca]]
@@ -161,7 +165,9 @@ label   = "pqc-ready-ca"
 sig_alg = "ml-dsa-65"
 ```
 
-> **Note:** Post-quantum algorithms produce significantly larger signatures. Verify that your relying parties support ML-DSA before switching.
+The **signing key's type must match `sig_alg` exactly.** Since 0.3.1 a file key of the wrong type (a P-256 key under `ecdsa-p384`, an EC key under an RSA `sig_alg`) fails the signing pass before anything is written. The configured [`[crypto]` policy](configuration.md#crypto) is checked on every pass too, before any key is used.
+
+> **Note:** Post-quantum algorithms produce significantly larger signatures, and RSA responses are larger than ECDSA ones. Verify that your relying parties support the algorithm before switching. The full algorithm table, RSASSA-PSS parameters, and policy profiles are on [Signature Algorithms and Crypto Policy](../compliance/crypto-agility.md).
 
 ### Responder ID
 
@@ -183,32 +189,74 @@ certid_compat = "dual"
 
 ## PKCS#11 / HSM Support
 
-PKCS#11 integration allows the signer to use hardware security modules (HSMs) for key storage and signing operations, including ML-DSA via `CKM_ML_DSA`. Configure the signing key as a PKCS#11 reference:
+PKCS#11 integration allows the signer to use hardware security modules (HSMs) for key storage and signing. Since 0.3.1 HSM keys sign **every** `sig_alg` — ECDSA P-256, P-384 and P-521, RSA PKCS#1 v1.5, RSASSA-PSS, and ML-DSA — through a `pkcs11` crypto provider. Configure the signing key as a PKCS#11 reference:
 
 ```toml
 [ca.signing_key]
-type        = "pkcs11"
-module      = "/usr/lib/libCryptoki2_64.so"    # Thales Luna
-token_label = "hoike-partition"
-key_label   = "ocsp-signing"
-pin_env     = "HOIKE_HSM_PIN"
+type              = "pkcs11"
+module            = "/usr/lib/libCryptoki2_64.so"    # Thales Luna
+token_label       = "hoike-partition"
+key_label         = "ocsp-signing"
+# key_id          = "01a2"                            # hex CKA_ID; with key_label, both must match
+pin_env           = "HOIKE_HSM_PIN"
+# session_pool_size = 4
 ```
 
-Omit `pin` and `pin_env` to prompt interactively at startup (recommended for production). Tested with Kryoptic; documented paths for Thales Luna, Entrust nShield, Utimaco CryptoServer, and FutureX Vectera.
-
-Build with HSM support:
+Build with HSM support (the published release archives and container image already include it):
 
 ```sh
 cargo build --release --features pkcs11
 ```
 
-### Live Nonce Signing from an HSM
+The PIN comes from `pin_env` (or an inline `pin`, which logs a warning). `hoike serve` and on-demand signing never prompt: with neither configured, the signing pass fails. Only the one-shot `hoike sign` command can prompt interactively.
 
-`nonce_policy = "live"` works with PKCS#11 keys as well as ECDSA file keys. Before serving live responses, the HSM key proves ownership of the responder certificate by signing a preflight message that hoike verifies under the certificate's public key — the private key never leaves the module.
+> **The musl archive cannot sign through PKCS#11.** A static binary cannot load the vendor module, so a PKCS#11 signer built from `x86_64-unknown-linux-musl` stops at its first pass with `Dynamic loading not supported`. Use a `-gnu` archive (glibc 2.38 or later), the container image with the vendor module mounted in, or build from source on the host. See [Upgrading](upgrading.md#upgrading-to-030).
 
-`CKR_USER_ALREADY_LOGGED_IN` on login is treated as success, because PKCS#11 permits one logged-in user per token. Batch, live, and rotation signers can therefore coexist on the same token.
+### Mechanism discovery
 
-Two limits remain: live nonce signing requires the configured ECDSA key (file or HSM) — ML-DSA live signing is not supported — and seal keys are always software P-256 keys, never HSM-backed.
+The token's signing mechanisms are read once when the provider opens, asking only about the mechanisms hoike can use. For each algorithm hoike prefers the token's **combined** hash-and-sign mechanism (`CKM_ECDSA_SHA256`/`384`/`512`, `CKM_SHA256_RSA_PKCS` and friends, `CKM_SHA256_RSA_PKCS_PSS` and friends, `CKM_ML_DSA`) and otherwise uses the **raw** one (`CKM_ECDSA`, `CKM_RSA_PKCS`, `CKM_RSA_PKCS_PSS`), hashing the public message in-process and, for raw RSA PKCS#1, building the `DigestInfo` itself. ECDSA mechanisms return fixed-width `r || s`, which hoike converts to the DER `ECDSA-Sig-Value` OCSP carries.
+
+A token with neither mechanism for the configured `sig_alg` fails — **there is never a software fallback**; the private-key operation does not move off the token.
+
+### Key lookup and the public-key self-test
+
+The private key is located by `key_label`, `key_id` (hex `CKA_ID`), or both. Zero matches, or more than one, is an error ("narrow with key_label and key_id"): hoike will not sign with whichever key happens to come first.
+
+The private key is never read. Its public half is established at load by a **self-test**: the token signs a fixed message, and hoike binds the first public key that verifies that signature, trying in order the token's matching public-key object, the RSA private-key object's public attributes (modulus and exponent), `responder_cert`, and — for CA-direct signing — the configured CA key. If none verifies, signing is refused:
+
+```
+cannot establish the public key for PKCS#11 key [...]: the token exposes no matching public key
+object and no configured certificate verifies its signature — store the public key on the token
+or configure responder_cert
+```
+
+This is a 0.3.1 change. Previously a delegated responder key on a token that exposes no public-key object was used unverified; it now **requires `responder_cert`**. A `responder_cert` that does not certify the token key is refused.
+
+### Session pool and recovery
+
+Up to `session_pool_size` sessions (default **4**) are opened on demand and reused; a caller blocks when all are busy. A session the token reports as invalid, closed, or logged out — or a stale key handle — is discarded, the key is looked up again, and the operation is retried **once** on a fresh session. `CKR_USER_ALREADY_LOGGED_IN` on login is treated as success, because PKCS#11 permits one logged-in user per token, so batch, live, and rotation signers can coexist on the same token.
+
+Three events are written to the [audit log](../security/audit-logging.md):
+
+| `event` | When |
+|---------|------|
+| `pkcs11_provider_opened` | The module was loaded and the PIN proven, with module, slot, token label, number of usable signing mechanisms, and pool size |
+| `pkcs11_key_loaded` | A key was located and passed the self-test, with key algorithm, signature algorithm, and chosen mechanism |
+| `pkcs11_session_recovered` | A lost session or stale key handle was recovered (logged at `WARN`, with the triggering error) |
+
+### Startup probe
+
+For each signing CA with a PKCS#11 key, `hoike check` opens the token, reports the mechanism `sig_alg` will use, locates the key, verifies an on-token self-test signature, applies the `[crypto]` policy, and confirms `responder_cert` certifies the key. Any failure exits 1. `hoike serve` runs the same probe at startup and refuses to start on failure. The probe logs in and makes one signature per key.
+
+### What has been tested
+
+A SoftHSM2-backed test covers ECDSA on three curves and both RSA paddings end to end, with hoike and OpenSSL verifying the results, and runs in CI. **Hardware ML-DSA and vendor HSMs (Thales Luna, Entrust nShield, Utimaco, FutureX, Kryoptic) are not exercised by these tests**; the vendor module paths above are documentation, not qualification.
+
+### Live nonce signing from an HSM
+
+`nonce_policy = "live"` uses the same provider path, mechanisms, key, and `[crypto]` policy as batch signing, for every `sig_alg`, on file and PKCS#11 keys. The live key must be the one `responder_cert` (or, for CA-direct signing, the configured issuer key) certifies. Live requests for one CA are signed one at a time, so the HSM's signing latency bounds that CA's nonce throughput. See [Nonce Policies](nonce-policies.md).
+
+Seal keys are a separate matter: configured bundle seals are software P-256 keys (`seal_key` PKCS#8 file) whatever backend the OCSP signing key uses.
 
 ## Dual-Algorithm Bundles
 
@@ -235,12 +283,11 @@ hoike monitors OCSP signing certificate expiry and can execute a renewal command
 
 ```toml
 [ca.key_rotation]
-renew_before_days    = 7
-check_interval_hours = 1
-rotation_command     = "/usr/local/bin/renew-ocsp-cert.sh"
+renew_before_days = 7
+rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh enterprise-issuing-01"
 ```
 
-The signer checks the responder certificate at each batch interval. When the certificate is within `renew_before_days` of expiry, hoike logs a warning and runs `rotation_command`. When the certificate has expired, hoike logs an error — responses signed with an expired certificate will be rejected by clients.
+The signer checks the responder certificate before every signing pass, so the effective cadence is `batch_interval` — `check_interval_hours` is parsed but not used. When the certificate is within `renew_before_days` (default 7) of expiry, or already expired, hoike logs and runs `rotation_command` as `sh -c <command>` with no arguments, then re-reads the certificate. If it is still outside its validity window, the pass is refused rather than emitting responses nobody will trust. See [Key Rotation](key-rotation.md).
 
 ## CMS Seal
 
@@ -274,9 +321,22 @@ When `urgent_revocation = true` (the default), the signer polls the revocation s
 urgent_revocation = true   # default
 ```
 
-This is critical for high-security deployments where the standard batch interval creates an unacceptable revocation propagation delay. The off-cycle bundle is distributed to edges through the normal gossip or pull mechanism.
+This is critical for high-security deployments where the standard batch interval creates an unacceptable revocation propagation delay. The off-cycle bundle reaches edges by whatever distribution you already use — a shared volume, `rsync`, an artifact store; edges pick it up on their next reload poll.
 
 Set `urgent_revocation = false` only if your revocation SLA is satisfied by the regular batch interval.
+
+## Bundle Identity
+
+Every generation the signer produces carries its own `bundle_id`, a UUIDv7 assigned at production (added in 0.3.0; earlier bundles all carried the nil UUID). It appears in `ahu inspect`, in the `signer_generation` and `bundle_install*` [audit events](../security/audit-logging.md), in the `POST /api/admin/sign*` responses, in `GET /api/admin/bundles`, and in the [web UI](webui.md)'s bundle table. Quote it when correlating a signer pass with what an edge is serving — it is more precise than an epoch number, which only orders generations within a scope.
+
+## On-Demand Signing
+
+Besides the scheduled loop, an operator can produce a generation through the [admin API](../security/admin-api.md#signing-and-rotation-signer-or-combined-mode-only):
+
+- `POST /api/admin/sign/{label}` — one CA
+- `POST /api/admin/sign/all` — every CA (the all-CA route is `/sign/all`, not `/sign`)
+
+Both share the background loop's signer mutex, so epoch derivation never races, and both return the new `bundle_id`.
 
 ## Completeness
 
@@ -294,6 +354,12 @@ completeness = "authoritative-complete"
 When set to `authoritative-complete`, a serial with no stored entry is provably never issued. On the live path, when the request carries a nonce, the signer signs a fresh RFC 6960 `certStatus: unknown` response for it on demand — a signed, checkable "never issued" answer. Keyless edges with `nonce_policy = "forward"` forward such requests to the scope's `forward_to` signer, which synthesizes the signed unknown. Downstream tooling can rely on this because the bundle's manifest asserts the population is complete, and the assertion is only stamped on a successful refresh.
 
 When set to `partial`, a serial with no entry in the bundle is answered with the unsigned `unauthorized` error at serve time: the signer cannot assert `unknown` for a serial it cannot see, and it will never fabricate a `good`. The signed unknown is exclusive to `authoritative-complete` scopes.
+
+### The good-serials trap
+
+**A CRL-backed signer with no good-serial list can only answer `revoked` or `unauthorized`.** A CRL enumerates revocations, not issuances. There is no `good_serials` configuration key — only the `hoike sign --good-serials FILE` CLI flag, taking a file of hex serials — so a configured CRL-backed CA answers `unauthorized` for every valid certificate it has issued. Operators who see `unauthorized` for a certificate they know is good should check this first. Either pass `--good-serials` to a one-shot `hoike sign`, or use a directory source, which populates the [issuance mirror](../architecture/issuance-mirror.md).
+
+A related trap: a revoked serial that also appears in `--good-serials` *with different zero-padding* (`0A` in the CRL, `000A` in your list) produces two entries with the same CertID. `hoike sign` writes that bundle without complaint; the server rejects it at load with `bundle error: duplicate entry key at index N: <hex>`. A byte-identical repeat is harmless — the revocation wins. Write good serials in the CA's own hex form (`openssl x509 -noout -serial`) and run `hoike check` on the bundle before it leaves the signer.
 
 ## Full Signer Example
 
@@ -343,7 +409,9 @@ path = "/etc/hoike/ocsp-signing.key"
 
 - **Key protection:** The signer is the only component that touches private keys. Run it on a hardened host with restricted network access. In high-security deployments, consider an air-gapped signer that exports bundles to removable media (see [Air-Gap Deployments](./air-gap.md)).
 
-- **Monitoring:** Watch `bundle_production_seconds` (histogram) and `bundle_next_update_seconds` (gauge) metrics. Alert when `bundle_next_update_seconds` drops below your outage budget threshold.
+- **Monitoring:** Watch `hoike_signer_generation_duration_seconds` (histogram) and `hoike_bundle_next_update_seconds` (gauge). Alert when `hoike_bundle_next_update_seconds` drops below a fraction of your outage budget; the shipped `HoikeBundleExpiringSoon` and `HoikeSignerGenerationSlow` rules are a starting point. Metrics need a build with the `metrics` feature (the published artifacts have it) and `server.metrics_listen`.
+
+- **Mode check:** An unrecognised `server.mode` — a typo of `signer` included — is accepted and runs serving-only, so the signer never produces a generation. Read the `Mode:` line of `hoike check` (known issue C17; see [Configuration Reference](configuration.md#mode-validation)).
 
 - **Backup:** The `state_db` directory contains epoch high-water marks used for [anti-rollback protection](./anti-rollback.md). Back it up — but never restore an old snapshot, as this could allow rollback attacks.
 

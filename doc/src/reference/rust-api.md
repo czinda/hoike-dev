@@ -48,7 +48,7 @@ Key public types and modules:
 | `ServerConfig` | Server mode, listen address, `max_request` limit |
 | `StorageConfig` | Bundle directory, state DB path, seal trust |
 | `ResponderState` | The loaded working set: scope routing, lookup, hot reload |
-| `LookupResult` / `ScopeDetail` | Serve-time lookup results and per-bundle scope diagnostics |
+| `LookupResult` / `ScopeDetail` | Serve-time lookup results (including `scopes_matched`, which the server turns into the routing-collision metric) and per-bundle scope diagnostics |
 | `StateStore` / `StateDirectoryLock` | Durable anti-rollback state and the exclusive writer lock |
 | `ParsedRequest` / `ParsedCertId` / `NonceAction` | Strict request parsing, CertID extraction, RFC 9654 nonce classification |
 | `install_bundle` / `InstallResult` | Authenticated offline bundle installation |
@@ -73,6 +73,25 @@ Key public types and modules:
 | `EcdsaP256Signer` / `MlDsaSignerVariant` | Classical and post-quantum signer bridges |
 | `Pkcs11Signer` / `Pkcs11MlDsaSigner` | PKCS#11 HSM signers (`pkcs11` feature) |
 | `create_cms_seal` / `load_or_generate_seal_material` | CMS seal creation and the seal/OCSP key-separation policy |
+| `crypto` | Cryptographic provider layer (0.3.1): see below |
+
+The `hoike_sign::crypto` module is the provider layer every file-key
+signing operation, OCSP response verification and CRL authentication goes
+through (P-256 signing keeps the same deterministic implementation):
+
+| Item | Description |
+|------|-------------|
+| `registry` / `signing_algorithm` / `SIGNING_ALGORITHMS` | Central registry mapping `sig_alg` names to algorithms and OIDs |
+| `SignatureAlgorithm` / `KeyAlgorithm` / `Curve` / `DigestAlgorithm` / `MlDsaParameterSet` | Algorithm descriptions |
+| `encoding` | The one place algorithm identifiers and their ASN.1 parameters (including RFC 4055 RSASSA-PSS parameters) are produced and parsed |
+| `CryptoProvider` / `ProviderCapabilities` / `FipsStatus` | Provider trait with capability reporting; a provider never falls back to another |
+| `KeyHandle` / `PublicKey` | Opaque private-key handles and public keys |
+| `SoftwareProvider` | Software provider for file-based keys |
+| `Pkcs11Provider` | PKCS#11 provider: token mechanism discovery, key lookup by label/ID, pooled sessions (`pkcs11` feature) |
+| `CryptoPolicy` / `policy_from_config` | `[crypto]` policy profiles and overrides, enforced before a key is used |
+| `ProviderSigner` / `ProviderSignature` / `software_file_signer` / `pkcs11_signer` | Signers bound to a configured `sig_alg` |
+| `verify_with_spki` | Relying-party verification under a policy |
+| `CryptoError` | Error type (`Unsupported`, `UnknownAlgorithm`, ...) |
 
 ### hoike-server
 

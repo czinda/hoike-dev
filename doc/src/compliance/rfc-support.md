@@ -14,6 +14,7 @@ conformance checks.
 | [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280) | Internet X.509 PKI Certificate and CRL Profile | AIA `id-ad-ocsp`, responder certificate profile, `id-pkix-ocsp-nocheck` | Referenced for certificate validation |
 | [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652) | Cryptographic Message Syntax (CMS) | CMS `SignedData` seal on ahu bundles (ECDSA P-256 and ML-DSA) | Fully implemented |
 | [RFC 4533](https://www.rfc-editor.org/rfc/rfc4533) | LDAP Content Synchronization Operation | 389 DS syncrepl source for Dogtag certificate repositories | Fully implemented |
+| [RFC 4055](https://www.rfc-editor.org/rfc/rfc4055) | Additional Algorithms and Identifiers for RSA Cryptography | `RSASSA-PSS-params` for `rsa-pss-sha256/384/512` OCSP signatures, and strict parsing of PSS parameters when verifying responses and CRLs | Implemented (0.3.1) for MGF1 over the signature digest with salt length equal to the digest length; other PSS shapes and SHA-1 are rejected |
 
 ## RFC 6960 -- OCSP base protocol
 
@@ -39,7 +40,8 @@ conformance checks.
 | `malformedRequest` -- request is invalid | 4.2.1 | Returned for parse failures, profile violations |
 | `internalError` -- server fault | 4.2.1 | Returned for unexpected processing errors |
 | `BasicOCSPResponse` with `ResponseData` | 4.2.1 | Signed during batch production |
-| `producedAt` timestamp | 4.2.1 | Set to batch start time |
+| `producedAt` timestamp | 4.2.1 | Set to the time the generation is produced |
+| Response signature algorithm | 4.3 | ECDSA P-256/P-384/P-521, RSA PKCS#1 v1.5, RSASSA-PSS (RFC 4055 parameters), or ML-DSA, per CA `sig_alg`; restricted by the `[crypto]` policy. See [Signature Algorithms and Crypto Policy](crypto-agility.md) |
 | `thisUpdate` and `nextUpdate` per SingleResponse | 4.2.1 | Computed from batch window + jitter |
 | `ResponderID` identification | 4.2.3 | `byKey` form only (per RFC 9919) |
 
@@ -83,7 +85,7 @@ unless noted.
 | Requirement | Section | Implementation |
 |-------------|---------|----------------|
 | Authority Information Access (AIA) `id-ad-ocsp` | 4.2.2.1 | Used by clients to discover hoike endpoints |
-| CRL parsing for revocation status | 5 | CRL entries consumed by signer for revoked status |
+| CRL parsing for revocation status | 5 | CRL entries consumed by signer for revoked status; the CRL signature is verified against `issuer_cert` (ECDSA P-256/P-384/P-521, RSA PKCS#1 v1.5, RSASSA-PSS, or ML-DSA) |
 | `id-pkix-ocsp-nocheck` in responder cert | 4.2.2.1 | Delegated responder certificates include this extension |
 
 ## Conformance test suite

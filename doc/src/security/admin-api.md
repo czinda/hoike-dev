@@ -92,7 +92,7 @@ All paths are relative to `/api/admin`. All require a bearer token except `POST 
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
 | `GET` | `/status` | viewer | Process mode, uptime, loaded CAs, generation, freshness |
-| `GET` | `/bundles` | viewer | Loaded bundles per CA with epoch, entry counts, algorithm |
+| `GET` | `/bundles` | viewer | Loaded bundles per CA: `ca_label`, `producer_id`, `bundle_id`, `epoch`, `completeness`, `entry_count`, `window` |
 | `GET` | `/bundles/{label}` | viewer | Detail for one CA's bundle |
 | `GET` | `/certs` | viewer | Responder and seal certificates with expiry |
 | `GET` | `/rotation` | viewer | Key-rotation monitor state per CA |
@@ -105,6 +105,8 @@ All paths are relative to `/api/admin`. All require a bearer token except `POST 
 | `GET` | `/serials/{serial-hex}?ca=` | viewer | Point lookup for one serial, including `excluded` rows |
 | `GET` | `/serials/changes?ca=&since=` | viewer | Cursor-based change feed over the mirror |
 
+`bundle_id` (since 0.3.0) is the bundle's identity as a hyphenated UUID string: a UUIDv7 assigned by the signer to each generation, or a UUIDv8 derived from the delta-chain head for a bundle materialized by `ahu apply`. Bundles produced before 0.3.0 report the nil UUID. Compare `bundle_id` across nodes to see which generation each is serving.
+
 ### Serials query routes
 
 The three `/serials` routes are the external surface for proof-set tooling:
@@ -113,7 +115,9 @@ so tooling never queries the CA's directory directly. They exist only on
 signer and combined nodes; an edge node answers all three with
 `404 {"detail": "no issuance mirror on this node"}`.
 
-Every query is audit-logged (`event = "serials_query"`) and counted in
+**Parameter bounds.** `?ca=` is capped at **256 bytes**; `?cursor=`, `?since=` and the `/{serial}` path segment at **1 KiB** each. An over-long value is answered `400` (`invalid <name>: longer than <max> bytes`) **before** the audit line is written and before any hex decode — the HTTP stack applies no default URI-length cap, so without these bounds an authenticated viewer could spend arbitrary allocation and audit-log volume on a single request (LOW-1 of the 2026-12-09 differential review, closed in 0.3.0).
+
+Every query is audit-logged (`event = "serials_query"`, with `kind` of `enumerate`, `point`, or `changes` and the operator's name) and counted in
 `hoike_serials_query_total{ca,kind}` under the **resolved** CA label —
 unresolved labels count under a fixed `unknown` sentinel, so an
 authenticated client cannot mint unbounded metric series.
@@ -139,7 +143,7 @@ population.
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
 | `POST` | `/bundles/reload` | operator | Re-read `bundle_dir`, applying seal trust and anti-rollback checks |
-| `POST` | `/bundles/inspect` | operator | Parse a bundle and return its manifest |
+| `POST` | `/bundles/inspect` | operator | Parse a bundle and return its manifest, including `bundle_id` |
 | `POST` | `/bundles/verify` | operator | Verify a bundle's seal against the configured trust policy; see the contract below |
 | `POST` | `/bundles/diff` | operator | Compare two generations |
 | `POST` | `/bundles/apply` | operator | Materialize deltas; output is **unsigned** unless a seal key is available on this node |
@@ -165,7 +169,40 @@ A structurally valid but untrusted upload returns HTTP 200 with `overall_ok: fal
 | `POST` | `/sign/all` | operator | Produce new generations for every CA |
 | `POST` | `/rotate/{label}` | administrator | Run the configured `rotation_command` and reload key material for one CA |
 
-Signing routes share the signer mutex with scheduled production, so an on-demand run never interleaves with a scheduled one.
+The all-CA route is `/sign/all`; there is no bare `POST /sign`. Signing routes share the signer mutex with scheduled production, so an on-demand run never interleaves with a scheduled one, and each successful run is audited as `signer_generation` with `trigger` `on_demand` or `on_demand_all`.
+
+Both signing routes report the new generation's `bundle_id`:
+
+`POST /api/admin/sign/{label}`:
+
+```json
+{
+  "status": "ok",
+  "ca_label": "enterprise-issuing-01",
+  "epoch": 42,
+  "bundle_id": "0193f2c4-7a1e-7c3b-9d2f-5b8e1a6c4d0f",
+  "entry_count": 50000,
+  "completeness_downgrade": null,
+  "bundle_count": 1,
+  "total_entries": 100000
+}
+```
+
+`POST /api/admin/sign/all`:
+
+```json
+{
+  "status": "ok",
+  "signed_count": 2,
+  "scopes": [
+    { "ca_label": "...", "epoch": 42, "bundle_id": "...", "entry_count": 50000, "completeness_downgrade": null }
+  ],
+  "bundle_count": 2,
+  "total_entries": 160000
+}
+```
+
+(Values illustrative; `completeness_downgrade` carries the reason when an `authoritative-complete` generation was downgraded to `partial`.)
 
 ## Errors
 
@@ -173,4 +210,4 @@ Errors are returned as short JSON strings with conventional status codes: `401` 
 
 ## Audit trail
 
-Bundle loads, signing runs, and rotation attempts emit [audit events](audit-logging.md). Login success and failure are not yet audited and events do not yet carry the operator name; both are tracked for the next release.
+Bundle loads, signing runs, and rotation attempts emit [audit events](audit-logging.md); `serials_query` events carry the operator name. Login success and failure are not yet audited, and the other events do not yet carry the operator name; both are tracked for a later release.

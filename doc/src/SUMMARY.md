@@ -25,6 +25,8 @@
 - [Air-Gap Deployments](./operator/air-gap.md)
 - [Anti-Rollback Protection](./operator/anti-rollback.md)
 - [Upgrading](./operator/upgrading.md)
+- [Deployment and Packaging](./operator/deployment.md)
+- [Operations Runbook](./operator/operations.md)
 
 # Security
 
@@ -45,6 +47,7 @@
 # Compliance
 
 - [RFC Support Reference](./compliance/rfc-support.md)
+- [Signature Algorithms and Crypto Policy](./compliance/crypto-agility.md)
 - [Post-Quantum Readiness](./compliance/pqc.md)
 - [CMS Seals](./compliance/cms-seals.md)
 - [FIPS 140-3 Status](./compliance/fips.md)
@@ -56,6 +59,7 @@
 - [hoike CLI](./reference/hoike-cli.md)
 - [ahu CLI](./reference/ahu-cli.md)
 - [Rust API Reference](./reference/rust-api.md)
+- [Release Notes](./reference/changelog.md)
 
 # Developer Guide
 

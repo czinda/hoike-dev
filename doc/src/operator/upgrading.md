@@ -1,8 +1,8 @@
 # Upgrading
 
-hoike's crate version is still 0.2.0, but the current build carries the October 2026 security-audit remediation (findings F01–F12), and several fixes change behavior that earlier 0.2.0 builds accepted. A configuration, state directory, or procedure that worked before can now fail at load or at startup rather than being silently accepted. This page covers what changes when you move a deployment to the hardened build, and what operators coming from 0.1.x should expect.
+The current hoike release is **0.3.0** (tag `v0.3.0`, published 2026-12-16, container image `ghcr.io/czinda/hoike:0.3.0`, also tagged `:0.3` and `:latest`). Upstream `main` carries **0.3.1** — cryptographic agility and release-packaging fixes — which has not yet been tagged or published as archives or an image; build it from source to run it today. This page covers what changes when you move a deployment forward: first the two 0.3 releases, then the October 2026 security-audit remediation and the issuance-mirror build that 0.2.0 deployments may still be crossing.
 
-The authoritative upstream reference is the [migration contract in the hoike repository](https://github.com/czinda/hoike/blob/main/docs/review-remediation.md).
+Upstream references: the [changelog](https://github.com/czinda/hoike/blob/main/CHANGELOG.md), the upgrade and rollback section of the [operations runbook](https://github.com/czinda/hoike/blob/main/docs/operations.md) (summarized in this site's [Operations Runbook](operations.md)), and the [migration contract](https://github.com/czinda/hoike/blob/main/docs/review-remediation.md) for the audit remediation.
 
 Start by running the new binary against your existing configuration:
 
@@ -10,9 +10,64 @@ Start by running the new binary against your existing configuration:
 hoike check --config /etc/hoike/hoike.toml
 ```
 
-`hoike check` is read-only; it never creates or changes state. Every change below is visible to it.
+`hoike check` is read-only; it never creates or changes state. Every configuration change below is visible to it. `hoike --version` and `ahu --version` report the binary's version since 0.3.0 (earlier binaries rejected the flag).
 
-## The issuance-mirror build
+## General procedure
+
+hoike has no online schema migration: the state directory and the bundle format are read by the new binary directly. The procedure is ordinary, with a few rules:
+
+- **Upgrade edges before signers.** A new signer may produce a bundle an older edge cannot admit; the reverse is not true within a format version.
+- **There is no automatic restart.** The shipped RPM deliberately does not restart the service on upgrade, because a restart drops and retakes the writer lock and `hoike check` should pass against the new binary first. You choose the moment.
+- Per host: run `hoike check` with the old binary for a baseline, install the new one, run `hoike check` again **before** restarting, restart, then confirm it answers (`hoike query --url http://127.0.0.1:2560 --cert leaf.pem --issuer ca.pem`) before moving to the next edge.
+- **Backing out.** Reinstall the previous package and restart — within a format version the state directory is compatible in both directions and no generation is rewritten by an upgrade. **The exception is 0.2.0:** its binaries predate the committed-snapshot state layout and are not qualified to read state that 0.3.0 has written. Back up the state directory before a 0.2.0 → 0.3.x upgrade and back out by restoring that backup.
+- **There is no rollback override for generations.** A bad generation is fixed by rolling forward with a higher epoch, never by editing `state.json`.
+
+## Upgrading to 0.3.0
+
+0.3.0 is a release-readiness and operability release. The OCSP data plane's decisions — request parsing, routing, bundle admission, status selection — are unchanged.
+
+**Pick the right artifact.** Each release attaches four archives with a `.sha256` beside each.
+
+| Artifact | Runs on | PKCS#11 (HSM) signing |
+|---|---|---|
+| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | glibc **2.38 or later**: RHEL 10, Debian 13, Ubuntu 24.04 and newer. **Not** RHEL 9, Debian 12 or Ubuntu 22.04, where it exits with `version 'GLIBC_2.38' not found`. | Yes (x86_64 signed through SoftHSM; aarch64 is the same build, not run) |
+| `x86_64-unknown-linux-musl` | Any x86_64 Linux; statically linked | **No** — a static binary cannot load the vendor module, so a PKCS#11 signer stops at its first pass with `Dynamic loading not supported`. Fine for edges and file-key signers. |
+| `aarch64-apple-darwin` | macOS on Apple silicon | Built and feature-checked; not exercised against an HSM |
+| Container image | Any `linux/amd64` host (glibc 2.41 inside) | The vendor module must be present inside the container |
+
+There is no 0.3.0 archive that signs through an HSM on RHEL 9, Debian 12 or Ubuntu 22.04: use the container image with the vendor module mounted in, or build from source on that host. The 2.38 floor is deliberate and, from 0.3.1, gated in CI by `scripts/check-glibc-floor.sh`.
+
+**What changes:**
+
+- **Shipped artifacts now carry the management plane.** Earlier release archives and images were built with cargo's default (empty) feature set, so they had no admin or metrics TLS, no `/metrics`, no directory source, no HSM support, and no web UI. 0.3.0 artifacts are built with `tls,metrics,pkcs11,dogtag-sync,embed-webui`. A configuration that was silently missing these features now gets them; review what you expose.
+- **`metrics_listen` without the `metrics` feature is refused.** It used to bind a port that answered every scrape with 503. It is now a startup and `hoike check` error. This only bites if you build your own binary without `metrics`; remove `metrics_listen` or rebuild.
+- **The RPM configuration template's state directory moved** to `/var/lib/hoike/state`. The previous template set `state_db = "/var/lib/hoike"`, which `hoike init-state` could never initialize because the package also creates `/var/lib/hoike/bundles` inside it. If you copied that template, point `state_db` at its own directory (the built-in default, `/var/lib/hoike/state`). Do not relocate an *existing, working* state directory as part of an upgrade: `state.json` records resolved snapshot paths, so state must be restored to the same absolute path it was written at.
+- **The container image now starts.** The image published from `v0.2.0` could never start (`GLIBC_2.38' not found`) and was built without the management plane. Both base images are now pinned to Debian 13 and every image is smoke-tested before it is pushed. It runs as `nonroot`, **uid 65532**: `chown -R 65532:65532` any state volume. See [Deployment and Packaging](deployment.md).
+- **Every bundle has an identity.** Generations carry a UUIDv7 `bundle_id` (previously the nil UUID), surfaced in `ahu inspect`, the audit log, the admin API and the web UI. Parsers of `GET /api/admin/bundles` and the `POST /api/admin/sign*` responses gain a field.
+- **Serials query parameters are bounded**: `?ca=` at 256 bytes; `?cursor=`, `?since=` and the `/{serial}` path segment at 1 KiB. Longer values get `400` before anything is logged.
+- **New observability**: `hoike_routing_collisions_total{ca}` / `hoike_routing_collision_scopes{ca}` and the `routing_collision` audit event; reference Prometheus rules and a Grafana dashboard under `deploy/`.
+- **`hoike query --cert` / `--issuer`** take certificate files and derive the CertID exactly as the signer does.
+- `hoike check` labels build/transport failures `Build/transport:` instead of `Mode:`, names the expected path when a bundle file is missing, and states the trusted-channel posture explicitly when there are no management channels.
+
+**Known issue carried forward:** an unrecognised `server.mode` (a typo of `signer` or `combined` included) is accepted and runs serving-only, so a misconfigured signer never produces a generation (gap analysis C17). After upgrading a signer, read the `Mode:` line of `hoike check`.
+
+## Upgrading to 0.3.1
+
+0.3.1 (current `main`, not yet published as a release) adds cryptographic agility. The ahu bundle format is unchanged and existing configurations parse unchanged; the default `[crypto]` policy, `compatibility`, admits everything a 0.3.0 configuration could express. New capabilities — more `sig_alg` values, PKCS#11 for every algorithm, live nonce signing for every algorithm, the `[crypto]` section — are described in [Signature Algorithms and Crypto Policy](../compliance/crypto-agility.md).
+
+Three behaviour changes can stop a signer that 0.3.0 accepted. Run `hoike check` with the 0.3.1 binary on every signer before restarting it:
+
+- **PKCS#11 keys must have an establishable public half.** At load, the token signs a self-test message and hoike binds the public key that verifies it — the token's public-key object, the RSA private object's public attributes, `responder_cert`, or the CA key. A token that exposes no public key for a **delegated** responder key now **requires `responder_cert`**; previously such a key was used unverified. `hoike check` and `hoike serve` run this probe at startup and refuse to start on failure.
+- **`responder_cert` must certify the signing key.** A file-based key whose configured `responder_cert` does not certify it now fails the signing pass. Previously the mismatched certificate was embedded, producing responses relying parties could not verify — so a deployment that hits this was already broken for its clients.
+- **The key type must match `sig_alg`.** A file-based signing key of a different type from `sig_alg` fails the signing pass.
+
+Packaging also changes in 0.3.1: the release archives gain `LICENSE`, `LICENSE-APACHE`, `LICENSE-MIT`, `THIRD-PARTY-LICENSES.md`, `README.md` and `CHANGELOG.md` (0.3.0 archives hold the two binaries only, and the packaging step now fails if any is missing), and the image gains the licence texts and notices in `/usr/share/doc/hoike/`. These apply to 0.3.1 artifacts once they are published; the 0.3.0 artifacts are unchanged.
+
+## The audit-remediation and issuance-mirror builds
+
+The sections below apply to deployments still running a 0.2.0 build from before the October 2026 security-audit remediation (findings F01–F12). Several of those fixes change behaviour that earlier 0.2.0 builds accepted: a configuration, state directory, or procedure that worked before can now fail at load or at startup rather than being silently accepted. All of them are included in 0.3.0.
+
+### The issuance-mirror build
 
 After the audit remediation, hoike gained the SQL issuance mirror for directory-backed sources ([The Issuance Mirror](../architecture/issuance-mirror.md)). Four things change for a `dogtag-sync` deployment:
 
@@ -107,13 +162,13 @@ ahu apply base.ahu delta.ahu -o merged.ahu \
 
 ## 0.1.x and supported versions
 
-hoike's security policy supports 0.2.x only; 0.1.x is unsupported. 0.2 still reads material produced by 0.1:
+The upstream security policy (`SECURITY.md`) lists 0.2.x as the supported line and 0.1.x as unsupported; it has not yet been updated for 0.3. 0.2 and later still read material produced by 0.1:
 
 - 0.1 bundles load under the same admission rules — the ahu 0.1 wire profile is unchanged.
 - Legacy cookie-only sync state is ignored; the dogtag-sync source runs one full directory refresh after the upgrade.
 - Valid legacy state JSON remains readable; existing state continues to work unchanged.
 
-## Upgrade sequence
+## Upgrade sequence (from pre-remediation 0.2.0 builds)
 
 1. Validate the configuration with the new binary: `hoike check --config /etc/hoike/hoike.toml` (read-only).
 2. Fix the configuration: remove `max_chain`, add `seal_key`/`seal_cert` pairs, add CRL `issuer_cert`, migrate `peer_keys` to `peer_identities`.

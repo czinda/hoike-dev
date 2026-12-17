@@ -15,7 +15,8 @@ infrastructure that can:
 - Serve thousands of OCSP responses per second with minimal latency
 - Support multiple CAs from a single deployment
 - Operate in air-gapped and enclave environments
-- Meet post-quantum cryptography requirements (ML-DSA)
+- Meet post-quantum cryptography requirements (ML-DSA) and the algorithm
+  policies of enterprise and federal PKIs (RSA, ECDSA on P-256/P-384/P-521)
 - Scale horizontally without sharing private keys across nodes
 
 hoike addresses all of these by splitting the problem into two distinct
@@ -73,7 +74,7 @@ hoike is organized as a Rust workspace with six crates:
 |-------|-------------|---------|
 | `ahu` | Bundle format: read, write, verify, CMS seal verification | Apache-2.0 / MIT |
 | `hoike-core` | CertID routing, config, anti-rollback state store, seal verification on load | GPL-3.0-or-later |
-| `hoike-sign` | CRL + syncrepl adapters, OCSP response + CMS seal creation, PKCS#11, ML-DSA bridge, live nonce signing, key rotation | GPL-3.0-or-later |
+| `hoike-sign` | CRL + syncrepl adapters, OCSP response + CMS seal creation, cryptographic provider layer (software and PKCS#11), `[crypto]` policy, ML-DSA, live nonce signing, key rotation | GPL-3.0-or-later |
 | `hoike-server` | axum HTTP handlers, nonce policy dispatch, live signing, forward proxy, admin API with RBAC, React webui | GPL-3.0-or-later |
 | `hoike-gossip` | SWIM protocol (via foca) for edge fleet coordination | GPL-3.0-or-later |
 | `hoike-cli` | CLI entry points for `hoike` and `ahu` binaries | GPL-3.0-or-later |
@@ -101,15 +102,50 @@ hoike implements or targets these RFCs:
   rustc 1.88 for foca; CI and development pin 1.97)
 - **HTTP server**: axum 0.8 on tokio
 - **Cryptography**: RustCrypto (`der`, `x509-cert`, `x509-ocsp`, `cms`)
-- **HSM**: PKCS#11 via `cryptoki` (Luna, Entrust, Utimaco, FutureX, Kryoptic)
+  and a cryptographic provider layer whose software provider is built on
+  `aws-lc-rs`
+- **Signature algorithms**: ECDSA P-256 (default), P-384 and P-521; RSA
+  PKCS#1 v1.5 and RSASSA-PSS (2048–8192 bits); ML-DSA-44/65/87 -- on file
+  keys and PKCS#11 keys, restricted by an optional `[crypto]` policy
+  profile
+- **HSM**: PKCS#11 via `cryptoki`. Tested in CI against SoftHSM2 (ECDSA and
+  RSA); vendor HSMs and hardware ML-DSA are not yet qualified
 - **Post-quantum**: ML-DSA-44/65/87 via `ml-dsa`
 - **Serialization**: ciborium (CBOR)
 - **Memory mapping**: memmap2
 - **Gossip**: foca (SWIM protocol)
 
+## Current release
+
+The current version is **0.3.1** (the `main` branch); the most recent
+published release is **v0.3.0**. Since 0.2.0, hoike has gained:
+
+- **Cryptographic agility** (0.3.1) -- RSA and larger-curve OCSP signing on
+  file and PKCS#11 keys, live nonce signing for every algorithm, a
+  `[crypto]` policy (`compatibility`, `enterprise`, `high-assurance`,
+  `cnsa-1.0`, `pqc-only`, `cnsa-2.0`), and PKCS#11 token probing in
+  `hoike check` and at startup. See
+  [Signature Algorithms and Crypto Policy](./compliance/crypto-agility.html).
+- **Shipped artifacts with the management plane** -- release archives and
+  the container image are built with `tls,metrics,pkcs11,dogtag-sync,embed-webui`;
+  `hoike --version` and `ahu --version`; licence texts and third-party
+  notices in the archives and image (0.3.1).
+- **Reference packaging** -- hardened systemd units for edge, signer and
+  combined, an RPM spec, a two-tier compose example, Prometheus alerting
+  rules with promtool tests, and a Grafana dashboard. See
+  [Deployment and Packaging](./operator/deployment.html).
+- **An operations runbook** -- topologies, the signer outage budget, first
+  start, alert response, backup and restore, upgrade and rotation. See the
+  [Operations Runbook](./operator/operations.html).
+- **Operability** -- a per-generation `bundle_id`, `hoike query --cert
+  --issuer`, routing-collision metrics, and clearer `hoike check` output.
+
+The [Release Notes](./reference/changelog.html) list every change and the
+known issues of each release.
+
 ## What's next
 
-Head to the [Quick Start](./quickstart/install.md) to build hoike from
-source and create your first OCSP responder, or jump to the
+Head to the [Quick Start](./quickstart/install.md) to install hoike and
+create your first OCSP responder, or jump to the
 [Architecture Overview](./architecture/overview.md) for a deeper look at
 how the pieces fit together.

@@ -12,7 +12,12 @@ ahu [OPTIONS] <COMMAND>
 
 | Option | Description |
 |--------|-------------|
-| `--help` | Print help |
+| `-h`, `--help` | Print help |
+| `-V`, `--version` | Print the version and exit |
+
+`ahu --version` prints `ahu <version>` -- the same workspace version as
+`hoike --version` (for example `ahu 0.3.1` from current `main`). Like
+`hoike --version`, the flag was added in 0.3.0.
 
 ---
 
@@ -35,13 +40,42 @@ ahu inspect <FILE>
 Reads the bundle's CBOR manifest and prints a human-readable summary
 including:
 
-- **CA label** and scope identifier
-- **Epoch** number
-- **Signature algorithm** used for OCSP responses
-- **Entry count** (total number of pre-signed responses)
-- **CertID compatibility** mode (dual, sha256, sha1)
-- **Timestamps** (production time, thisUpdate, nextUpdate)
-- **Bundle size** on disk
+- **Bundle ID** -- the bundle's identity (see below)
+- **Producer**, creation time, bundle type (full or delta), entry count
+  and index record count
+- **Window** -- `produced_at`, `this_update_min`, `next_update_min`,
+  `next_update_max`
+- **Integrity** and **Continuity** -- the index and data digests, chain
+  length and previous/base manifest digests
+- **CA scopes** -- for each scope, its hash algorithm,
+  `issuer_name_hash`, `issuer_key_hash`, epoch, responder ID, signature
+  algorithm and completeness
+- Shard, compression, layout and algorithm-discriminator details where
+  present
+
+The opening lines look like this:
+
+```
+═══ ahu bundle ═══
+  File:           demo-ca.ahu
+  Format:         <major>.<minor>
+  Bundle ID:      <UUID>
+  Producer:       <producer id>
+  ...
+```
+
+**Bundle identity.** Since 0.3.0 the signer assigns each generation a
+UUIDv7 `bundle_id`; earlier bundles carry the nil UUID
+(`00000000-0000-0000-0000-000000000000`). The same id appears in the
+`signer_generation` and `bundle_install*` audit events, the
+`POST /api/admin/sign*` responses, `GET /api/admin/bundles`, and the web
+UI's bundle table, so one generation can be traced across all of them. A
+bundle produced by `ahu apply` gets its own derived id (see below).
+
+The scopes' `issuer_name_hash` and `issuer_key_hash` are the values to compare against
+the `Issuer name hash` / `Issuer key hash` lines printed by
+[`hoike query`](./hoike-cli.md#hoike-query) when a query is unexpectedly
+answered `unauthorized`.
 
 This command does not verify the bundle's integrity -- use `ahu verify`
 for that.
@@ -93,6 +127,13 @@ without verifying the seal at all, which is why the mode is now explicit.)
   signature using the responder keys embedded in the responses (not
   responder-chain trust). More thorough but takes longer on large
   bundles.
+
+Signature verification accepts every algorithm the signer can produce:
+ECDSA on P-256, P-384 and P-521 with SHA-256/384/512, RSA PKCS#1 v1.5,
+RSASSA-PSS, and ML-DSA-44/65/87 responders. (ECDSA P-384/P-521, RSA
+PKCS#1 v1.5 and RSASSA-PSS responders are accepted from 0.3.1; the
+responder certificate's key type and curve are checked against the
+signature algorithm rather than assumed to be P-256.)
 
 Exit code 0 on success, non-zero on any verification failure.
 
@@ -242,7 +283,11 @@ The output bundle:
   from the deltas applied
 - Is sealed over the merged content when seal material is provided;
   otherwise unsigned
-- Carries the epoch from the last delta applied
+- Carries an epoch one above the highest epoch among the deltas applied
+- Has its own `bundle_id`, derived from the delta-chain head digest as a
+  UUIDv8 (the application-defined layout) rather than inherited from the
+  base. Replaying the same chain reproduces the same id, while two
+  distinct results never share one (0.3.0 and later)
 
 ### Example
 

@@ -40,12 +40,16 @@ state_db   = "/var/lib/hoike/state"
 
 | Key | Purpose |
 |-----|---------|
-| `bundle_dir` | Directory where ahu bundle files are stored. Edge watches this directory for new or updated bundles. |
+| `bundle_dir` | Directory where ahu bundle files are stored. The edge polls it for new or updated bundles. Each `[[ca]]` is read from exactly `bundle_dir/<label>.ahu` (see [Bundle file naming](#bundle-file-naming)). |
 | `state_db` | Persists epoch high-water marks for anti-rollback protection. **Must survive restarts** — do not place on ephemeral storage. |
 
 > **Note:** The `[[ca]]` sections are still needed on an edge to define routing and
 > nonce policy, but signing-related fields (`signing_key`, `sig_alg`, `seal_key`,
 > `seal_cert`) are not used in edge mode.
+
+## Bundle File Naming
+
+The filename is a convention the server depends on, not a hint. Each configured `[[ca]]` makes the server look for exactly `bundle_dir/<label>.ahu`, unless that CA's `bundle_file` overrides the path. Publishing `demo-ca-2026-12-16.ahu` into the bundle directory does nothing; the signer writes, and the edge reads, `demo-ca.ahu`. Keep dated archives somewhere else and publish by atomic rename onto the conventional name. Since 0.3.0 a missing bundle is reported by `hoike check` with the path it expected, rather than a bare `No such file or directory`.
 
 ## Response Lookup
 
@@ -68,12 +72,13 @@ or return `tryLater` — the response is deterministic and immediate.
 Edge nodes need to receive ahu bundles from the signer. There are three methods,
 from most automated to most manual:
 
-### Gossip Pull
+### Gossip Announcements (no automatic pull)
 
-When [gossip](gossip.md) is enabled, the edge joins the SWIM membership mesh. The
-signer broadcasts **generation announcements** when a new bundle is produced. Edges
-that see the announcement pull the bundle from the signer or from a peer that
-already has it.
+When [gossip](gossip.md) is enabled, the edge joins the SWIM membership mesh and the
+signer broadcasts **generation announcements** when a new bundle is produced.
+Automatic pull-on-announce is in the design but is **not implemented**: receiving an
+announcement records it in the fleet table and nothing more. The bundle itself must
+still arrive by one of the methods below. Gossip carries no serving dependency.
 
 ```toml
 [gossip]
@@ -84,8 +89,8 @@ identity_key = "/etc/hoike/gossip.key"
 node_name    = "edge-01"
 ```
 
-This is the recommended method for connected deployments — it provides automatic
-bundle distribution, failure detection, and urgent revocation propagation.
+Use it for fleet membership visibility and announcement signalling, alongside a
+real distribution path.
 
 ### Scheduled Fetch
 
@@ -93,9 +98,11 @@ Use a cron job or systemd timer to pull bundles from a central distribution poin
 (an HTTP server, S3 bucket, or the signer's bundle endpoint):
 
 ```bash
-# Example: fetch bundles every 30 minutes
-*/30 * * * * curl -sf https://signer.pki.example/bundles/latest.ahu \
-    -o /var/lib/hoike/bundles/latest.ahu
+# Example: fetch every 30 minutes, publish by atomic rename onto <label>.ahu
+*/30 * * * * curl -sf https://dist.pki.example/bundles/enterprise-issuing-01.ahu \
+    -o /var/lib/hoike/bundles/.enterprise-issuing-01.ahu.tmp && \
+    mv /var/lib/hoike/bundles/.enterprise-issuing-01.ahu.tmp \
+       /var/lib/hoike/bundles/enterprise-issuing-01.ahu
 ```
 
 The edge detects new or modified files in `bundle_dir` and loads them automatically.
@@ -128,14 +135,20 @@ restart to pick up new bundles:
 - **Atomic swap** — a successful reload atomically swaps the new generation into
   the serving path; requests never observe a partially loaded bundle.
 - **Failed reload keeps serving** — if admission of the new directory contents
-  fails, the previous generation keeps serving. A bad bundle never takes the
+  fails, the previous generation keeps serving, the failure is logged, and
+  `hoike_bundle_load_failures_total` is incremented. A bad bundle never takes the
   edge down.
+- **Reload cost** — each poll re-reads and re-verifies the **whole** bundle, seal
+  included. Measured upstream at about 100 ms of CPU for a 24.75 MB, 100 000-entry
+  bundle, every 15 seconds by default. Raise `HOIKE_RELOAD_INTERVAL_SECS` for very
+  large bundles.
+- **Immediate pickup** — `POST /api/admin/bundles/reload` (minimum role Operator)
+  reloads at once instead of waiting out the poll.
 
 This enables a signer → shared volume → edge publishing model: the signer writes
 each new bundle into a directory visible to the edges, and the edges pick it up
-on the next poll — no pull-on-announce round trip required. Gossip announcements
-and scheduled fetch remain fully supported for deployments without a shared
-volume.
+on the next poll. Scheduled fetch and manual copy work the same way for
+deployments without a shared volume.
 
 ## Cache-Control Headers
 
@@ -181,13 +194,13 @@ flowchart TD
     Anycast --> Edge1["Edge PoP US-West"]
     Anycast --> Edge2["Edge PoP EU"]
     Anycast --> Edge3["Edge PoP APAC"]
-    Signer["Signer (HQ)"] -.->|bundles via gossip| Edge1
-    Signer -.->|bundles via gossip| Edge2
-    Signer -.->|bundles via gossip| Edge3
+    Signer["Signer (HQ)"] -.->|bundles via fetch / rsync| Edge1
+    Signer -.->|bundles via fetch / rsync| Edge2
+    Signer -.->|bundles via fetch / rsync| Edge3
 ```
 
-Each PoP runs one or more edge instances. The signer distributes bundles to all PoPs
-via gossip, scheduled fetch, or a combination. Clients are routed to the nearest PoP
+Each PoP runs one or more edge instances. Bundles reach every PoP by scheduled
+fetch, `rsync`, an artifact store, or a combination. Clients are routed to the nearest PoP
 by the network layer.
 
 ## Storage Requirements
@@ -195,7 +208,7 @@ by the network layer.
 | Path | Contents | Persistence |
 |------|----------|-------------|
 | `bundle_dir` | ahu bundle files | Replaceable — bundles can be re-fetched from the signer. Use fast local storage to keep reload and startup times short. |
-| `state_db` | Epoch high-water marks | **Must persist** across restarts and redeployments. Loss of state_db disables anti-rollback protection until the next full bundle is loaded. |
+| `state_db` | Epoch high-water marks, manifest digests, committed bundle snapshots | **Must persist** across restarts and redeployments. Missing or corrupt state is a recovery error — `serve` refuses to start; restore the directory from backup as one unit rather than re-initializing. |
 
 ### Sizing
 
@@ -203,8 +216,9 @@ by the network layer.
   the CA has issued. A CA with 1 million certificates produces bundles in the tens of
   megabytes. Plan for 2× headroom to hold both current and in-flight bundles during
   rotation.
-- **state_db**: Small — a few kilobytes per CA. The critical requirement is
-  durability, not capacity.
+- **state_db**: Roughly the size of the served bundles — `generations/` holds one
+  committed snapshot per active CA, so expect about 2× bundle size per host across
+  `bundle_dir` and `state_db`. The critical requirement is durability.
 
 ## Admin API and Web UI
 
@@ -234,10 +248,25 @@ Key metrics to watch on edge nodes:
 
 | Metric | Alert Condition | Meaning |
 |--------|----------------|---------|
-| `bundle_next_update_seconds` | < `batch_interval` | Bundle is about to expire — signer may be down or distribution is broken |
-| `bundle_load_failures` | Any increment | Edge failed to load a bundle — check reason label (`rollback`, `fork`, `digest`, `seal`) |
-| `ocsp_unauthorized_total` | Sustained spike | Clients are requesting certificates the edge doesn't know about — possible misconfiguration or missing CA bundle |
-| `ocsp_request_duration_seconds` | p99 > 1ms | Lookup should be sub-millisecond; high latency suggests memory pressure or bundle corruption |
+| `hoike_bundle_next_update_seconds` | Below a fraction of the outage budget | Bundle is about to expire — signer may be down or distribution is broken |
+| `hoike_bundle_load_failures_total{ca,reason}` | Any increment | Edge refused a bundle — `reason` is one of `rollback`, `fork`, `bundle`, `state`, `io`, `other`; never "fix" `rollback` or `fork` by clearing state |
+| `hoike_requests_total{status="unauthorized"}` | Sustained rise in share | Clients asking for certificates the edge holds no entry for — often the good-serials trap of a CRL-only signer, or a missing CA bundle |
+| `hoike_request_duration_seconds` | p99 above threshold | Lookup should be sub-millisecond; check bundle size and reload interval first |
+| `hoike_routing_collisions_total` | Any increment | Two loaded scopes answer for one serial — see [Multi-CA Routing](multi-ca.md#routing-collisions) |
+
+Metrics require a build with the `metrics` feature (the published release
+artifacts and image include it) and `server.metrics_listen`. The shipped Prometheus
+rules and Grafana dashboard are described in [Deployment and Packaging](deployment.md);
+alert-by-alert responses are in the [Operations Runbook](operations.md).
+
+## Running in a Container
+
+The published image (`ghcr.io/czinda/hoike`) runs as `nonroot:nonroot`, **uid 65532**.
+An edge's bundle directory can stay mounted read-only, but its **state directory must
+be writable by uid 65532** (`chown -R 65532:65532`), or the first write fails with
+`Permission denied (os error 13)`. Only port 2560 is exposed by the image; publish the
+admin and metrics listeners yourself, on a private interface. Give every edge its own
+state directory — never share one between hosts.
 
 ## Example: Full Edge Configuration
 

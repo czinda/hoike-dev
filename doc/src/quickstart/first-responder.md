@@ -16,7 +16,7 @@ max_request = 8192
 
 [storage]
 bundle_dir = "/tmp/hoike-demo/bundles"
-state_db   = "/tmp/hoike-demo/state/state.json"
+state_db   = "/tmp/hoike-demo/state"
 # Pin the demo seal certificate so the edge authenticates the bundle's
 # CMS seal on admission. Admission is fail-closed: without configured
 # seal trust, the edge refuses to serve the bundle.
@@ -32,6 +32,12 @@ nonce_policy   = "ignore"
 completeness   = "partial"
 ```
 
+`state_db` names a *directory* (hoike keeps `state.json`, the writer lock
+and committed snapshots inside it). Give it a path of its own: `hoike
+init-state` refuses a directory that already contains anything, so it must
+not hold, or be, the bundle directory. In production the built-in default,
+`/var/lib/hoike/state`, is the right choice.
+
 Set up the directories and move the bundle into place:
 
 ```sh
@@ -44,7 +50,7 @@ Save the configuration as `/tmp/hoike-demo/hoike.toml`.
 ## 2. Validate the configuration
 
 Before starting the server, run `hoike check` to validate the
-configuration, bundle integrity, and connectivity:
+configuration and the bundle:
 
 ```sh
 hoike check --config /tmp/hoike-demo/hoike.toml
@@ -52,14 +58,22 @@ hoike check --config /tmp/hoike-demo/hoike.toml
 
 This verifies:
 
-- The configuration file parses correctly
+- The configuration file parses correctly, and prints the `Mode:` line --
+  check that it says `edge`. (An unrecognised `server.mode` is currently
+  accepted and runs serving-only, so a typo is only visible here.)
+- The configuration needs no feature this binary was built without (for
+  example, `metrics_listen` without the `metrics` feature is refused); a
+  problem is reported as `Build/transport: FAIL`
+- The trusted-channel posture. This demo configures no management or
+  inter-component channels, so it reports `None configured` -- the OCSP data
+  plane is the only channel, plaintext by design
 - All referenced bundle files exist and pass seal verification under the
-  same admission trust policy (`hoike check` is read-only; it never
-  creates or changes state)
-- The storage directories are accessible
-- Gossip seeds (if configured) are reachable
+  same admission trust policy. A bundle error names the file it was looking
+  for. `hoike check` is read-only; it never creates or changes state
 
-Fix any reported issues before proceeding.
+Fix any reported issues before proceeding. See the
+[hoike CLI Reference](../reference/hoike-cli.md#hoike-check) for the full
+list of checks.
 
 ## 3. Initialize state and start the responder
 
@@ -72,7 +86,10 @@ hoike serve --config /tmp/hoike-demo/hoike.toml
 ```
 
 `init-state` bootstraps a fresh state directory and refuses to run against
-one that is already initialized (there is no `--force`). `serve` holds an
+one that is already initialized or contains anything else (there is no
+`--force`). Run it once, before the first `serve`: `serve` against an
+uninitialized directory fails with *"State is never created implicitly;
+run `hoike init-state`"*. `serve` holds an
 exclusive writer lock on the state directory for the life of the process,
 so only one hoike process may write a given state directory at a time.
 
@@ -100,7 +117,12 @@ openssl ocsp \
   -resp_text
 ```
 
-You should see a response with status **good**.
+You should see a response with status **good**. (It is good because
+`ee1`'s serial was in `good-serials.txt`. A CRL-backed bundle signed
+without `--good-serials` answers `unauthorized` for every valid
+certificate -- the CRL tells hoike only what is revoked, and a `partial`
+scope cannot vouch for a serial it has no entry for. If you see
+`unauthorized` for a certificate you know is good, check this first.)
 
 Now query the revoked certificate:
 
@@ -118,31 +140,34 @@ revocation time from the CRL.
 
 ## 5. Test with hoike query
 
-hoike includes a built-in diagnostic client. It takes the CertID preimages
-directly -- the issuer's DER-encoded subject Name and the raw issuer public
-key bytes -- and computes the hashes itself:
+hoike includes a built-in diagnostic client. Give it the certificate and
+its issuer; it takes the serial number from the certificate and derives
+both issuer hashes from the issuer certificate, exactly as the signer
+does:
 
 ```sh
-# Issuer name: the certificate's subject, as DER (the second-to-last
-# depth-2 SEQUENCE in the certificate body)
-SUBJ_OFF=$(openssl asn1parse -in /tmp/hoike-demo/ca.crt \
-  | awk '/d=2/ && /cons/ && /SEQUENCE/ {gsub(/:.*/,"",$1); o[n++]=$1} END{print o[n-2]}')
-openssl asn1parse -in /tmp/hoike-demo/ca.crt -strparse "$SUBJ_OFF" \
-  -out /tmp/hoike-demo/issuer-name.der -noout
-ISSUER_NAME_B64=$(base64 -w0 < /tmp/hoike-demo/issuer-name.der)
-
-# Issuer key: the X9.62 uncompressed point -- the trailing 65 bytes of a
-# P-256 SubjectPublicKeyInfo
-ISSUER_KEY_B64=$(openssl x509 -in /tmp/hoike-demo/ca.crt -pubkey -noout \
-  | openssl ec -pubin -outform DER 2>/dev/null | tail -c 65 | base64 -w0)
-
-# Query status of ee1
-SERIAL=$(openssl x509 -in /tmp/hoike-demo/ee1.crt -noout -serial | cut -d= -f2)
 hoike query \
   --url http://localhost:2560 \
-  --serial "$SERIAL" \
-  --issuer-name-b64 "$ISSUER_NAME_B64" \
-  --issuer-key-b64 "$ISSUER_KEY_B64"
+  --cert /tmp/hoike-demo/ee1.crt \
+  --issuer /tmp/hoike-demo/ca.crt
+```
+
+The command prints the serial and the SHA-256 issuer name and key hashes
+it computed before sending the request. If a query comes back
+`unauthorized` unexpectedly, compare those hashes with the
+`issuer_name_hash` / `issuer_key_hash` of the CA scope in
+`ahu inspect /tmp/hoike-demo/bundles/demo-ca.ahu`. If the certificate was
+not issued by the `--issuer` certificate, `hoike query` refuses to send
+the request and says so.
+
+To ask about a serial you have no certificate for, pass `--serial` with
+`--issuer`:
+
+```sh
+hoike query \
+  --url http://localhost:2560 \
+  --serial 7FFF \
+  --issuer /tmp/hoike-demo/ca.crt
 ```
 
 Querying a serial that was never issued (any hex value with no bundle
@@ -197,6 +222,10 @@ role          = "administrator"
 static_dir = "/path/to/hoike/webui/dist"
 ```
 
+A binary built with the `embed-webui` feature (the release archives and
+container image are) carries the UI itself: omit `static_dir` to serve the
+embedded copy.
+
 Then visit `http://localhost:2560/ui/` to access the dashboard showing bundle status, CA health, rotation status, and more.
 
 ## Next steps
@@ -212,3 +241,7 @@ here you can:
   full set of commands and flags
 - Review the [Architecture Overview](../architecture/overview.md) for a
   deeper understanding of the signer/edge split
+- Follow the [Operations Runbook](../operator/operations.html) and
+  [Deployment and Packaging](../operator/deployment.html) to move from this
+  demo to a production layout (systemd units, `/var/lib/hoike/state`,
+  alerting)

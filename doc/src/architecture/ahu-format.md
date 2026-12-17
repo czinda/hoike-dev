@@ -77,10 +77,11 @@ inferred from another:
 |-------|-------|-----------------------|---------------|
 | File format | header `format_major`.`format_minor` | 0.1 | Container layout changes |
 | Manifest schema | manifest `format_version` | 1 | CBOR manifest schema changes |
-| Implementation | software package version | 0.2 | Software releases |
+| Implementation | software package version | 0.3 | Software releases |
 
-A bundle emitted by implementation 0.2 carries header 0.1 and manifest
-`format_version` 1. An incompatible change requires a new explicit version,
+A bundle emitted by implementation 0.3 carries header 0.1 and manifest
+`format_version` 1 -- exactly as 0.2 did. The 0.3.1 cryptographic-agility
+work (RSA, P-384, P-521, RSASSA-PSS) needed **no format change**. An incompatible change requires a new explicit version,
 never a silent reinterpretation of existing bytes.
 
 ### Manifest (CBOR)
@@ -92,8 +93,8 @@ be re-derived and digested reproducibly. Top-level fields:
 | Field | CBOR type | Description |
 |-------|-----------|-------------|
 | `format_version` | unsigned int | Manifest schema version (1 in this profile) |
-| `bundle_id` | byte string (16) | Bundle identity (UUIDv7 recommended) |
-| `producer_id` | text string | Stable producer identifier (e.g., `"hoike-sign/0.2.0"`) |
+| `bundle_id` | byte string (16) | Bundle identity -- see [Bundle identity](#bundle-identity) |
+| `producer_id` | text string | Stable producer identifier (the hoike signer writes `"hoike-combined"`) |
 | `created_at` | unsigned int | Creation time (epoch seconds, UTC) |
 | `bundle_type` | unsigned int | 0 = full, 1 = delta |
 | `ca_scopes` | array | One entry per issuing CA covered (see below) |
@@ -114,6 +115,33 @@ represented, while a partial scope describes coverage only.
 
 `window.next_update_min` lets a serving node decide at load time whether a
 bundle is already worthless, without walking every entry.
+
+The `ca_scopes` response-signature-algorithm field is currently written
+empty by the hoike signer: a bundle does not yet record what signed its
+responses. The responses themselves carry their `signatureAlgorithm`, and
+`ahu verify --entries` checks each one.
+
+### Bundle identity
+
+`bundle_id` names one artifact. Since hoike 0.3.0:
+
+- **Signer output** gets a fresh **UUIDv7** per generation -- the
+  specification's recommendation, time-ordered. Earlier releases wrote the
+  nil UUID into every bundle, which made every bundle indistinguishable
+  from every other.
+- **`ahu apply` output** gets a **UUIDv8** (the version reserved for
+  application-defined layouts) built from the first 16 bytes of the
+  delta-chain head's manifest digest -- the same digest the output records
+  as `prev_manifest_digest`. A materialized bundle is a different artifact
+  from its base, so it no longer inherits the base's identity; and because
+  the id is derived rather than random, `apply` stays a pure function:
+  replaying the same chain reproduces the same identity, while two distinct
+  artifacts never share one.
+
+`bundle_id` is reported by `ahu inspect`, the `signer_generation` and
+`bundle_install*` audit events, the admin API (`GET /api/admin/bundles`,
+`POST /api/admin/sign*`), and the web UI's bundle table. It identifies;
+it does not order -- ordering is the per-scope `epoch`.
 
 ### Seal (CMS)
 
@@ -138,11 +166,19 @@ distinct from any OCSP response signing key. See
 [Seal Trust Policy](../operator/seal-trust.md) for the full admission
 rules.
 
+The seal itself is ECDSA P-256 or ML-DSA with SHA-256; the hoike 0.3.1
+algorithm additions apply to OCSP responses, not to seals, and `ahu`
+verifies seals of those two families only.
+
 For verification, `ahu verify` (see [ahu CLI](../reference/ahu-cli.md))
 requires an explicit mode: `--config` authenticates the seal against the
 configured seal trust, or `--structure-only` checks structure and digests
 without authenticity. A chain carried inside the bundle is never
-sufficient on its own.
+sufficient on its own. With `--entries`, each embedded OCSP response
+signature is also checked; since 0.3.1 that verification accepts ECDSA on
+P-256, P-384 and P-521 (SHA-256/384/512), RSA PKCS#1 v1.5, RSASSA-PSS, and
+ML-DSA, and checks the responder certificate's key type and curve against
+the signature algorithm instead of assuming P-256.
 
 ### Index
 
@@ -175,7 +211,7 @@ the same certificate. Single-algorithm bundles use 0 for every record:
 
 | Value | Meaning |
 |-------|---------|
-| 0 | Classical variant (e.g., ECDSA) |
+| 0 | Classical variant (ECDSA on any curve, RSA PKCS#1 v1.5, or RSASSA-PSS) |
 | 2 | ML-DSA-44 variant |
 | 3 | ML-DSA-65 variant |
 | 4 | ML-DSA-87 variant |
@@ -185,6 +221,11 @@ Equal `entry_key` with ascending discriminators is the dual-algorithm
 encoding: the same certificate addressed by two signature algorithms, one
 payload each. `binary_search_preferred` resolves the best match for the
 client's algorithm preference list (RFC 6960 §4.4.7.1).
+
+There is one classical slot. A client's RFC 6960 §4.4.7.1 preference can
+choose between a classical and an ML-DSA response in a dual-algorithm
+bundle, but cannot choose between, say, RSA and ECDSA: a bundle carries
+one classical algorithm per certificate.
 
 Dual-CertID responses and dual-algorithm records are independent
 dimensions. A dual-CertID pair shares one payload under two entry keys
@@ -335,6 +376,9 @@ of index per entry):
 | 1,000,000 | 500 B | 46 MB | 477 MB | ~530 MB |
 | 10,000,000 | 500 B | 458 MB | 4.7 GB | ~5.2 GB |
 
-For post-quantum signatures (ML-DSA-87), response sizes are roughly 10x
-larger. See the [Post-Quantum Readiness](../compliance/pqc.md) page for
+The index stores `data_length` as a 32-bit integer, so no signature size
+-- RSA-8192 and ML-DSA-87 included -- comes near a format limit. RSA
+signatures are as long as the modulus (256 bytes at 2048 bits, 512 at 4096),
+so RSA responses are somewhat larger than ECDSA ones. For post-quantum
+signatures (ML-DSA-87), response sizes are roughly 10x larger. See the [Post-Quantum Readiness](../compliance/pqc.md) page for
 detailed sizing.

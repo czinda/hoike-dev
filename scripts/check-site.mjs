@@ -3,7 +3,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const required = ['index.html', 'favicon.svg', 'doc/index.html', 'doc/quickstart/install.html',
-  'doc/operator/configuration.html', 'doc/compliance/rfc-support.html', 'api/index.html',
+  'doc/operator/configuration.html', 'doc/operator/operations.html',
+  'doc/operator/deployment.html', 'doc/compliance/crypto-agility.html', 'doc/compliance/rfc-support.html', 'api/index.html',
   'api/ahu/index.html', 'api/hoike_core/index.html', 'api/hoike_server/index.html',
   'api/hoike_sign/index.html', 'api/hoike_gossip/index.html', 'api/hoike/index.html'];
 for (const path of required) assert.ok(statSync(join('deploy', path)).size > 0, `Missing output: ${path}`);

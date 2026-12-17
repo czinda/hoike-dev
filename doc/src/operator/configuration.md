@@ -18,12 +18,12 @@ Top-level server settings that control the process mode, listener, and request l
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `mode` | string | `"edge"` | Operating mode: `"signer"`, `"edge"`, or `"combined"`. See [Signer](signer.md), [Edge](edge.md), and [Combined](combined.md) mode pages. |
+| `mode` | string | `"edge"` | Operating mode: `"signer"`, `"edge"`, or `"combined"`. See [Signer](signer.md), [Edge](edge.md), and [Combined](combined.md) mode pages. **The value is not validated** — see [Mode validation](#mode-validation). |
 | `listen` | string | `"0.0.0.0:2560"` | Socket address for the plaintext OCSP HTTP listener. Port 2560 is the IANA-assigned port for OCSP over HTTP. The OCSP data plane is plaintext by design — every response is signed end to end. |
 | `max_request` | integer | `8192` | Maximum OCSP request body size in bytes. Protects against oversized or malformed requests. |
 | `admin_listen` | string | — | Dedicated listener for the admin API and web UI, e.g. `"127.0.0.1:2561"`. When unset the admin API rides `listen` for backward compatibility and `hoike check` warns. See [TLS and Mutual TLS](tls.md). |
 | `admin_tls` | table | — | `{ cert, key, client_ca }` for the admin listener. Requires a build with `--features tls` **and** `admin_listen` set; startup fails otherwise. `client_ca` enables mutual TLS. |
-| `metrics_listen` | string | — | Dedicated listener for Prometheus `/metrics`, e.g. `"127.0.0.1:9184"`. Requires `--features metrics` to expose data; otherwise returns 503. |
+| `metrics_listen` | string | — | Dedicated listener for Prometheus `/metrics`, e.g. `"127.0.0.1:9184"`. Requires a build with `--features metrics`: since 0.3.0, configuring it on a binary without the feature is a startup error (and a `hoike check` failure), the same contract as `admin_tls`. Earlier builds bound the port and answered every scrape with HTTP 503. |
 | `metrics_tls` | table | — | `{ cert, key, client_ca }` for the metrics listener. Requires `--features tls` and `metrics_listen`. |
 | `admin` | table | — | Operator accounts and session settings; see [`[server.admin]`](#serveradmin). |
 | `webui` | table | — | `{ static_dir }` to serve the web UI from a directory instead of the embedded build (`--features embed-webui`). Omit to disable the UI. |
@@ -71,6 +71,8 @@ There are no built-in accounts. See [Admin API and RBAC](../security/admin-api.m
 
 hoike validates mode-specific constraints at startup. `signer` and `combined` require every `[[ca]]` to have both a `source` and a `signing_key`. `nonce_policy = "live"` is only meaningful where a signing key is present.
 
+> **Known issue (gap analysis C17): an unrecognised `mode` is accepted.** Only `signer` and `combined` enable signing. Any other string — including a typo of either, such as `"singer"` — passes validation and runs as a serving-only node, so a misconfigured signer starts cleanly and never produces a generation. Until this is fixed, read the `Mode:` line of `hoike check` after every configuration change and confirm it names the mode you intended.
+
 ---
 
 ## `[storage]`
@@ -80,7 +82,7 @@ Paths and limits for bundle storage and persistent state.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `bundle_dir` | string | **required** | Directory where ahu bundles are stored. The signer writes here; the edge reads from here. |
-| `state_db` | string | `"/var/lib/hoike/state"` | Path to the persistent state database. Stores epoch high-water marks for anti-rollback protection. **This path must survive restarts** — losing it resets rollback protection. See [Anti-Rollback Protection](anti-rollback.md). |
+| `state_db` | string | `"/var/lib/hoike/state"` | Path to the persistent state **directory**. Stores epoch high-water marks, manifest digests, and committed bundle snapshots for anti-rollback protection. **This path must survive restarts** — losing it resets rollback protection. Keep it absolute, and do not nest it with `bundle_dir` in either direction: `hoike init-state` refuses a directory that already contains anything but `.writer.lock`, so `state_db = "/var/lib/hoike"` with `bundle_dir = "/var/lib/hoike/bundles"` can never be initialized. `/var/lib/hoike/state` is both the built-in default and what the shipped units and RPM template use (the 0.3.0 RPM template fixed exactly this mistake). See [Anti-Rollback Protection](anti-rollback.md). |
 | `seal_trust_anchors` | array of strings | — | Paths to DER/PEM CA certificates. A bundle seal is accepted if its signer certificate was **directly issued** by one of these anchors. |
 | `seal_signer_pins` | array of strings | — | Paths to exact seal-signer certificates (PEM or DER). A seal is accepted if its certificate matches one of these byte for byte. |
 | `seal_authorizations` | array of tables | `[]` | `[[storage.seal_authorizations]]` entries with `producer_id`, `issuer_key_hash`, and `signer_sha256` restricting which trusted signer may seal which scope. When any entry exists, every scope needs a matching one. |
@@ -181,13 +183,26 @@ path = "/etc/hoike/ocsp-signing.key"  # PKCS#8 PEM or DER
 **PKCS#11 HSM** (requires `--features pkcs11`):
 ```toml
 [ca.signing_key]
-type        = "pkcs11"
-module      = "/usr/lib/libCryptoki2_64.so"   # Vendor PKCS#11 library
-token_label = "hoike-partition"                # Token/partition name
-key_label   = "ocsp-signing"                   # CKA_LABEL of the signing key
-pin_env     = "HOIKE_HSM_PIN"                  # Read PIN from env var
-# Omit pin/pin_env and hoike prompts interactively at startup
+type              = "pkcs11"
+module            = "/usr/lib/libCryptoki2_64.so"   # Vendor PKCS#11 library
+token_label       = "hoike-partition"                # Token/partition name (or slot_id)
+key_label         = "ocsp-signing"                   # CKA_LABEL of the signing key
+# key_id          = "01a2"                           # hex CKA_ID; with key_label, both must match
+pin_env           = "HOIKE_HSM_PIN"                  # Read PIN from env var
+# session_pool_size = 4                              # pooled sessions per key (default 4)
 ```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `module` | string | Path to the vendor's PKCS#11 shared library. |
+| `token_label` / `slot_id` | string / integer | Select the token by label, or by explicit slot ID. |
+| `key_label` | string | Find the private key by `CKA_LABEL`. |
+| `key_id` | string (hex) | Find the private key by `CKA_ID`. At least one of `key_label` and `key_id` is required; with both, both must match. Zero or several matching keys is an error — hoike never signs with "whichever came first". Invalid hex fails. |
+| `pin` | string | Login PIN in the config file. Works, but logs a warning — use `pin_env` in production. |
+| `pin_env` | string | Name of the environment variable holding the PIN. |
+| `session_pool_size` | integer | Maximum PKCS#11 sessions kept open on the token for this key (default `4`, must be at least `1`; `0` is a startup error). Signing blocks when every session is busy. |
+
+The server never prompts for a PIN: `serve`, scheduled and on-demand signing resolve it from `pin`, then `pin_env`, and fail if neither yields one. Only the one-shot `hoike sign` command can prompt interactively. See [Signer Mode](signer.md#pkcs11--hsm-support) for mechanism discovery, the public-key self-test, and the startup probe.
 
 **Demo key** (testing only — refuses to run in production intent):
 ```toml
@@ -197,8 +212,8 @@ type = "demo"
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `sig_alg` | string | `"ecdsa-p256"` | Signature algorithm: `"ecdsa-p256"`, `"ml-dsa-44"`, `"ml-dsa-65"`, or `"ml-dsa-87"`. Any other value is a startup error. `nonce_policy = "live"` is not yet supported with ML-DSA. |
-| `responder_cert` | string | — | Path to the delegated OCSP signing certificate (DER or PEM). Embedded in each `BasicOCSPResponse.certs` per RFC 9919 §3.2.2. When set, `ResponderID` uses the cert's SPKI key hash. |
+| `sig_alg` | string | `"ecdsa-p256"` | OCSP response signature algorithm: `"ecdsa-p256"`, `"ecdsa-p384"`, `"ecdsa-p521"`, `"rsa-pkcs1-sha256"`, `"rsa-pkcs1-sha384"`, `"rsa-pkcs1-sha512"`, `"rsa-pss-sha256"`, `"rsa-pss-sha384"`, `"rsa-pss-sha512"`, `"ml-dsa-44"`, `"ml-dsa-65"`, or `"ml-dsa-87"`. Any other value is a startup error. The P-384, P-521 and RSA values (added in 0.3.1) need a `file` or `pkcs11` key — a `demo` key with them is refused, never substituted. The signing key's type must match `sig_alg` exactly; a mismatch fails the signing pass. The configured `[crypto]` policy must also permit it. See [Signature Algorithms and Crypto Policy](../compliance/crypto-agility.md). |
+| `responder_cert` | string | — | Path to the delegated OCSP signing certificate (DER or PEM). Embedded in each `BasicOCSPResponse.certs` per RFC 9919 §3.2.2. When set, `ResponderID` uses the cert's SPKI key hash. It must certify the configured signing key: since 0.3.1 a `responder_cert` that does not certify a file key fails the signing pass, and for a PKCS#11 key `hoike check` and startup refuse it. A PKCS#11 token that exposes no public-key object for a delegated responder key **requires** `responder_cert`, because hoike binds the key's public half by verifying an on-token self-test signature. |
 | `seal_key` | string | — | Path to the CMS bundle-seal signing key (PKCS#8 PEM/DER for file keys). **Paired with `seal_cert`**: the pair is mandatory for production (file or PKCS#11) signing keys and must be cryptographically distinct from the OCSP signing key — a domain-separated separation proof is enforced, so pointing both at the same key via different paths or symlinks is rejected. Demo signing may omit both (a distinct ephemeral pair is generated); configuring exactly one of the two is always an error. See [Seal Trust Policy](seal-trust.md). |
 | `seal_cert` | string | — | Path to the seal signer's certificate (PEM or DER). Required together with `seal_key`. The key/cert pair is proven with a real CMS preflight seal on every load, so a mismatched or expired replacement fails closed before publication. |
 
@@ -257,7 +272,7 @@ issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"
 | `path` | string | Path to the CRL file (DER or PEM). Re-read at each batch interval and on an admin-triggered signing run; there is no file watcher. |
 | `issuer_cert` | string | Certificate of the CRL issuer, used to verify the CRL signature and issuer binding. Independently provisioned trusted configuration, not discovered from the CRL. |
 
-Only complete, direct CRLs signed with ECDSA P-256, RSA PKCS#1 v1.5 (SHA-256/384/512), or ML-DSA are accepted. CRL sources carry no per-certificate expiry, so `archive_cutoff_secs` has no effect on them. See [Revocation Sources](revocation-sources.md).
+Only complete, direct CRLs are accepted, signed with ECDSA (P-256, P-384 or P-521, with SHA-256/384/512), RSA PKCS#1 v1.5 or RSASSA-PSS (SHA-256/384/512), or ML-DSA. P-384, P-521 and PSS issuers are accepted since 0.3.1. CRL sources carry no per-certificate expiry, so `archive_cutoff_secs` has no effect on them. See [Revocation Sources](revocation-sources.md).
 
 **Dogtag syncrepl source** (requires `--features dogtag-sync`):
 
@@ -284,7 +299,7 @@ mirror_backend    = "sqlite"
 | `bind_password_env` | string | Env var containing the bind password. |
 | `cookie_path` | string | Path to the pre-mirror JSON checkpoint, consulted once at first mirror open for migration (default: `state_db`-relative). Ignored after import. |
 | `filter` | string | LDAP filter (default `(objectClass=certificateRecord)`). |
-| `tls` | string | `"ldaps"`, `"starttls"`, or `"none"` (default, for backward compatibility). Use `ldaps` or `starttls` in production; StartTLS upgrades before the bind. |
+| `tls` | string | `"ldaps"`, `"starttls"`, or `"none"`. **The default is `"none"`**, kept for backward compatibility, which sends the bind password to the directory **in cleartext** with no warning required. This is inconsistent with the explicit opt-outs cleartext forwarding (`forward_insecure`) and the SQL mirror backends (`sslmode=disable`) demand; making `"none"` an explicit opt-in is a breaking change upstream has deferred to a decision. Always set `ldaps` or `starttls` in production; StartTLS upgrades before the bind. |
 | `ca_cert` | string | PEM CA bundle used to validate the directory server's certificate instead of the system roots. |
 | `feed` | string | Change feed: `"changelog"` (default), `"timestamp"`, `"syncrepl"`, or `"fullpoll"`. See [Revocation Sources](revocation-sources.md). |
 | `reconcile_secs` | integer | Full-poll reconciliation bound. Required for `completeness = "authoritative-complete"` on the `timestamp` feed, whose delete visibility depends on it; accepted but unused by the other feeds in this build. |
@@ -297,16 +312,21 @@ This source synchronizes the certificate repository into the signer's [issuance 
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `key_rotation.renew_before_days` | integer | `7` | Days before cert expiry to trigger a rotation warning. |
-| `key_rotation.check_interval_hours` | integer | `1` | Hours between rotation checks. |
-| `key_rotation.rotation_command` | string | — | Shell command to execute when rotation is needed. Receives the CA label and cert path as arguments. |
+| `key_rotation.renew_before_days` | integer | `7` | Days before `responder_cert` expiry to warn and run `rotation_command`. The 7-day default applies even with no `[ca.key_rotation]` table. |
+| `key_rotation.check_interval_hours` | integer | `1` | **Parsed but not used.** Setting it changes nothing; the check runs before every signing pass, so the effective cadence is `batch_interval`. |
+| `key_rotation.rotation_command` | string | — | Command run as `sh -c <command>` when the certificate is inside the renewal window or already expired. It receives **no arguments** — the command itself must know which CA and certificate it renews. |
 
 ```toml
 [ca.key_rotation]
-renew_before_days    = 7
-check_interval_hours = 1
-rotation_command     = "/usr/local/bin/renew-ocsp-cert.sh"
+renew_before_days = 7
+rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh enterprise-issuing-01"
 ```
+
+See [Key Rotation](key-rotation.md).
+
+### Good serials
+
+There is **no `good_serials` configuration key**. A CRL enumerates revocations, not issuances, so a CRL-backed signer has no way to learn that a serial was ever issued; the only way to give it a good-serial population is the `hoike sign --good-serials FILE` CLI flag. A `partial`, CRL-backed CA configured here therefore answers `unauthorized` for every certificate that is not on the CRL, including every valid one. Use a directory source (which populates the [issuance mirror](../architecture/issuance-mirror.md)) when the responder must answer `good`.
 
 ### Full example (signer with HSM)
 
@@ -343,6 +363,43 @@ rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh"
 
 ---
 
+## `[crypto]`
+
+An optional top-level section that restricts which algorithms the signer will use, independently of where keys live (added in 0.3.1). Omitting it means the `compatibility` profile, which admits everything a pre-0.3 configuration could express, so existing configurations behave as before.
+
+```toml
+[crypto]
+policy = "enterprise"            # default: "compatibility"
+# Optional overrides on top of the profile:
+# minimum_rsa_bits  = 4096
+# allowed_curves    = ["p384", "p521"]
+# allow_sha1_certid = false      # then set certid_compat = "sha256" on every CA
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `policy` | string | `"compatibility"` | Built-in profile: `"compatibility"`, `"enterprise"`, `"high-assurance"`, `"cnsa-1.0"`, `"pqc-only"`, or `"cnsa-2.0"`. Any other name is a startup error. |
+| `minimum_rsa_bits` | integer | per profile | Override the profile's minimum RSA modulus. It cannot re-enable RSA in a profile that disables it (`pqc-only`, `cnsa-2.0`); trying is an error. There is no maximum beyond the provider's 8192-bit bound. |
+| `allowed_curves` | array of strings | per profile | Override the ECDSA curves permitted: any of `"p256"`, `"p384"`, `"p521"`. An unknown curve is a startup error; an empty list disables ECDSA. |
+| `allow_sha1_certid` | boolean | per profile | Whether SHA-1 CertIDs may be produced. Independent of signature digests — SHA-1 *signatures* are never generated under any profile. |
+
+| Profile | RSA minimum | Curves | ML-DSA | Signature digests | SHA-1 CertIDs |
+|---------|-------------|--------|--------|-------------------|---------------|
+| `compatibility` | 2048 | P-256, P-384, P-521 | 44, 65, 87 | SHA-256/384/512 | allowed |
+| `enterprise` | 3072 | P-256, P-384, P-521 | 44, 65, 87 | SHA-256/384/512 | allowed |
+| `high-assurance` | 4096 | P-384, P-521 | 44, 65, 87 | SHA-384/512 | allowed |
+| `cnsa-1.0` | 3072 | P-384 | — | SHA-384 | **refused** |
+| `pqc-only` | RSA disabled | — | 44, 65, 87 | — | allowed |
+| `cnsa-2.0` | RSA disabled | — | 87 | — | **refused** |
+
+Any override renames the effective policy `<profile> (customized)` in errors and status output.
+
+The profile name and curve names are checked at startup. The policy itself is enforced **on every signing pass, for every key backend, before a key is used**: a `sig_alg` the policy rules out, an RSA key below the minimum, or a `certid_compat` of `"dual"` or `"sha1"` under a profile that refuses SHA-1 CertIDs fails that CA's pass with an error naming the policy. Note that `certid_compat` defaults to `"dual"`, so `cnsa-1.0` and `cnsa-2.0` need `certid_compat = "sha256"` on every CA. The policy does not yet govern CMS seals (P-256 or ML-DSA) or CRL signature verification, and `hoike sign` has no policy flag.
+
+> **A profile restricts algorithms; it does not make a deployment CNSA or FIPS 140-3 compliant.** Compliance depends on the cryptographic module actually deployed, and no provider in this build is a validated module. See [FIPS 140-3 Status](../compliance/fips.md) and [Signature Algorithms and Crypto Policy](../compliance/crypto-agility.md).
+
+---
+
 ## Validation rules
 
 hoike validates the configuration at startup (and under `hoike check`) and exits with a descriptive error if any rule is violated. Beyond `deny_unknown_fields` (any unknown key fails), the enforced rules are:
@@ -352,6 +409,7 @@ hoike validates the configuration at startup (and under `hoike check`) and exits
 | Unknown key in any table (`deny_unknown_fields`) — including the removed `storage.max_chain` | *unknown field …* — configs still setting `max_chain` fail to parse |
 | `admin_tls` or `metrics_tls` set on a binary built without `--features tls` | *TLS configured but this binary was built without the tls feature* |
 | `admin_tls` set without `admin_listen` | *admin_tls requires admin_listen; refusing plaintext management fallback* |
+| `metrics_listen` set on a binary built without `--features metrics` | *metrics_listen configured but this binary was built without the metrics feature; rebuild with --features metrics or remove metrics_listen* |
 | `metrics_tls` set without `metrics_listen` | *metrics_tls requires metrics_listen* |
 | `gossip.enabled` with a non-empty `peer_keys` | *replace gossip.peer_keys with peer_identities …* |
 | Invalid `gossip.auth_mode` | *gossip.auth_mode must be "required" or "permissive" …* |
@@ -359,8 +417,12 @@ hoike validates the configuration at startup (and under `hoike check`) and exits
 | Empty, reserved, path-bearing, or duplicate `label` | *CA labels must be unique nonempty file names* |
 | `forward_to` not `https://` (and not `forward_insecure` + `http://`) | *forward_to requires https:// (or explicit forward_insecure for http://)* |
 | `forward_ca` unreadable, empty, or malformed — or set with a non-HTTPS `forward_to` | fails startup and `hoike check` |
-| Invalid `sig_alg` | *invalid sig_alg … expected one of: ecdsa-p256, ml-dsa-44, ml-dsa-65, ml-dsa-87* |
-| ML-DSA `sig_alg` with `nonce_policy = "live"` | *nonce_policy=live is not yet supported with … signing* |
+| Unknown `[crypto] policy` | *[crypto] policy '…' is not a known profile — expected one of: compatibility, enterprise, high-assurance, cnsa-1.0, pqc-only, cnsa-2.0* |
+| Unknown curve in `[crypto] allowed_curves` | *[crypto] allowed_curves: unknown curve '…' — expected p256, p384 or p521* |
+| Invalid `sig_alg` | *invalid sig_alg … expected one of: ecdsa-p256, ecdsa-p384, ecdsa-p521, rsa-pkcs1-sha256, …, ml-dsa-87* |
+| `ecdsa-p384`, `ecdsa-p521`, or an RSA `sig_alg` with `signing_key.type = "demo"` | *sig_alg '…' requires a file-based or PKCS#11 signing key (demo keys support ecdsa-p256 and ML-DSA only)* |
+| ML-DSA `sig_alg` with `nonce_policy = "live"` and a `demo` key | *nonce_policy=live with … requires a file-based or PKCS#11 signing key (the demo live key is ecdsa-p256 only)* |
+| PKCS#11 `session_pool_size = 0` | *session_pool_size must be at least 1* |
 | `seal_key` or `seal_cert` configured without the other | *seal_key and seal_cert must be configured together — a half-configured seal pair is always an error* |
 | Production (file/PKCS#11) `signing_key` without the `seal_key` + `seal_cert` pair | *production signing requires a persistent seal_key and seal_cert pair …* |
 | Invalid `certid_compat` | *invalid certid_compat … expected one of: dual, sha256, sha1* |
@@ -368,6 +430,10 @@ hoike validates the configuration at startup (and under `hoike check`) and exits
 | signer/combined `[[ca]]` missing `source` | *has no source configured, required for … mode* |
 | signer/combined `[[ca]]` missing `signing_key` | *has no signing_key configured, required for … mode* |
 | signer/combined with no `[[ca]]` | *… mode requires at least one [[ca]] with a source* |
+
+Two rules are not configuration errors at all and deserve their own mention: an unrecognised `server.mode` is accepted and runs serving-only (see [Mode validation](#mode-validation)), and `key_rotation.check_interval_hours` is accepted and ignored.
+
+A further set of checks runs on every signing pass rather than at load — the `[crypto]` policy, `sig_alg` against the key's actual type, and `responder_cert` against the signing key — and, for PKCS#11 keys, in `hoike check` and the `hoike serve` startup probe as well.
 
 Bundle admission adds one more fail-closed rule at load time (startup, hot reload, recovery, `hoike check`, and `hoike import` share a single authenticated admission path): with no seal trust and no `seal_authorizations` configured, bundles are only admitted when `storage.allow_unauthenticated_bundles = true` (structure-only demo admission). Configured trust never downgrades.
 
@@ -435,12 +501,13 @@ issuer_cert = "/etc/hoike/trust/partner-ca.crt"
 
 ## Environment variables
 
-hoike reads exactly two config-named values from the environment, both secrets that should not be written to the config file:
+hoike reads exactly three config-named values from the environment, all secrets that should not be written to the config file:
 
 | Config key | Environment variable |
 |------------|---------------------|
 | `signing_key.pin_env` | the variable it names, holding the HSM PIN |
 | `source.bind_password_env` | the variable it names, holding the directory bind password |
+| `source.mirror_dsn_env` | the variable it names, holding the SQL issuance-mirror DSN (non-sqlite backends) |
 
 Serving nodes also honor one process-level environment variable:
 

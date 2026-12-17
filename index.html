@@ -472,6 +472,7 @@
       <ul class="nav-links">
         <li><a href="/doc/">Docs</a></li>
         <li><a href="/doc/operator/configuration.html">Config</a></li>
+        <li><a href="/doc/operator/operations.html">Runbook</a></li>
         <li><a href="/doc/compliance/rfc-support.html">RFCs</a></li>
         <li><a href="/api/">API</a></li>
         <li><a href="https://github.com/czinda/hoike">Source</a></li>
@@ -543,6 +544,15 @@
              certificate buckets.</p>
         </div>
         <div class="feature-card">
+          <h3>Crypto Agility</h3>
+          <p>OCSP signing with ECDSA P-256/P-384/P-521, RSA PKCS#1 v1.5 and
+             RSASSA-PSS (2048&ndash;8192 bits), and ML-DSA, under a
+             <code>[crypto]</code> policy &mdash; <code>enterprise</code>,
+             <code>high-assurance</code>, <code>cnsa-1.0</code>,
+             <code>pqc-only</code>, <code>cnsa-2.0</code> &mdash; enforced on
+             every signing pass. Interop-tested against OpenSSL.</p>
+        </div>
+        <div class="feature-card">
           <h3>ahu Bundle Format</h3>
           <p>Self-describing containers with CBOR manifest, CMS <code>SignedData</code>
              seal, and a sorted index for O(log n) binary search. Seal verified
@@ -550,12 +560,11 @@
         </div>
         <div class="feature-card">
           <h3>HSM Signing (PKCS#11)</h3>
-          <p>OCSP responses signed via hardware security modules through
-             <code>cryptoki</code> &mdash; batch signing and live nonce signing
-             (<code>nonce_policy = "live"</code>) with PKCS#11 keys; the private
-             key never leaves the module. Tested with Kryoptic; documented paths
-             for Thales Luna, Entrust nShield, Utimaco, and FutureX. Interactive
-             PIN prompt for production.</p>
+          <p>Every signature algorithm on PKCS#11 tokens &mdash; batch and live
+             nonce signing &mdash; with mechanisms discovered from the token and
+             never a software fallback. <code>hoike check</code> and startup probe
+             the token with an on-token self-test. Pooled sessions, audited
+             recovery, CI-tested against SoftHSM2.</p>
         </div>
         <div class="feature-card">
           <h3>Air-Gap Ready</h3>
@@ -661,8 +670,30 @@
           <h3>Audit-Hardened</h3>
           <p>October 2026 promise-to-code audit closed all 12 findings:
              fail-closed bundle admission, seal/OCSP key separation, exclusive
-             state writers. <code>cargo audit</code> reports zero
-             vulnerabilities.</p>
+             state writers. Releases gate on <code>cargo audit</code>,
+             <code>cargo deny</code>, a container smoke test and an OS
+             vulnerability scan.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Reference Packaging</h3>
+          <p>Hardened systemd units for edge, signer and combined profiles
+             (<code>systemd-analyze security</code> exposure 1.1 / 1.5, gated in
+             CI), an RPM spec, a two-tier compose example, and a nonroot
+             container image that is run end to end before it is pushed.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Alerting &amp; Runbook</h3>
+          <p>Seventeen Prometheus alerts, each with a promtool unit test, a
+             Grafana dashboard, and an operations runbook: the signer outage
+             budget, triage by failure reason, backup and restore, upgrade and
+             measured capacity.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Bundle Identity</h3>
+          <p>Every generation carries a UUIDv7 <code>bundle_id</code> &mdash; in
+             <code>ahu inspect</code>, audit events, the admin API and the web UI
+             &mdash; tying a served response to the signer pass that made it.
+             Routing collisions surface as metrics, not just log lines.</p>
         </div>
       </div>
     </div>
@@ -693,7 +724,8 @@
 <span class="prompt">$</span> <span class="cmd">ahu inspect</span> <span class="flag">bundle.ahu</span>
 
 <span class="log">format    : ahu v1</span>
-<span class="log">producer  : hoike 0.2.0</span>
+<span class="log">producer  : hoike 0.3.1</span>
+<span class="log">bundle_id : 0193f2a4-7c1e-7b52-9d0e-5a8c41f3e2b7</span>
 <span class="log">epoch     : 1</span>
 <span class="log">scope     : enterprise-ca (partial)</span>
 <span class="log">algorithm : ecdsa-p256</span>
@@ -706,8 +738,8 @@
 <span class="info"> INFO</span> <span class="log">hoike::core: loaded CA 'enterprise-ca' (45 entries, epoch 1)</span>
 <span class="info"> INFO</span> <span class="log">hoike::server: OCSP responder listening on 0.0.0.0:2560</span>
 
-<span class="prompt">$</span> <span class="cmd">hoike query</span> <span class="flag">--url http://localhost:2560 --serial 0A1B2C \</span>
-    <span class="flag">--issuer-name-b64 ... --issuer-key-b64 ...</span>
+<span class="prompt">$</span> <span class="cmd">hoike query</span> <span class="flag">--url http://localhost:2560 \</span>
+    <span class="flag">--cert leaf.pem --issuer ca.pem</span>
 
 <span class="info"> INFO</span> <span class="log">hoike::query: status=good, sig=ecdsa-p256, nextUpdate=2026-12-15</span></code></div>
       </div>
@@ -720,8 +752,8 @@
   <!-- Stats Callout -->
   <section class="stats-callout">
     <div class="container">
-      <div class="stats-number">8</div>
-      <p class="stats-label">RFCs and standards. 382 tests. 20 conformance assertions.</p>
+      <div class="stats-number">9</div>
+      <p class="stats-label">RFCs and standards. 427 tests. 20 conformance assertions.</p>
       <p class="stats-desc">
         Full OCSP protocol with pre-signed response production, HTTP caching profile,
         nonce handling rules, and AIA discovery. Every protocol claim validated by
@@ -736,6 +768,7 @@
         <li><strong>RFC 8949</strong> CBOR</li>
         <li><strong>RFC 5652</strong> CMS</li>
         <li><strong>RFC 4533</strong> Syncrepl</li>
+        <li><strong>RFC 4055</strong> RSASSA-PSS</li>
       </ul>
       <a href="/doc/compliance/rfc-support.html" class="terminal-link" style="margin-top:1.5rem;">View RFC compliance details &rarr;</a>
     </div>
@@ -752,24 +785,26 @@
       <div class="quickstart-grid">
         <div class="quickstart-card">
           <p class="qs-label">Container</p>
-          <code><span class="comment"># Pull pre-built image (x86_64 + arm64)</span>
-<span class="cmd">podman pull</span> <span class="flag">ghcr.io/czinda/hoike:0.2.0</span>
+          <code><span class="comment"># Pull the published image (linux/amd64, runs as uid 65532)</span>
+<span class="cmd">podman pull</span> <span class="flag">ghcr.io/czinda/hoike:0.3.0</span>
 
 <span class="cmd">podman run</span> --rm \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./bundles:/var/lib/hoike/bundles:ro \
+  -v ./state:/var/lib/hoike/state \
   -p <span class="flag">2560</span>:2560 \
-  ghcr.io/czinda/hoike:0.2.0</code>
+  ghcr.io/czinda/hoike:0.3.0</code>
         </div>
         <div class="quickstart-card">
           <p class="qs-label">Build from source</p>
           <code><span class="cmd">git clone</span> <span class="flag">https://github.com/czinda/hoike</span>
 <span class="cmd">cd</span> hoike
 
-<span class="cmd">cargo build</span> --release
-<span class="comment"># Two binaries: hoike (~8 MB) and ahu (~1 MB)</span>
-<span class="cmd">cargo run</span> --release -p hoike-cli -- \
-  <span class="flag">serve --config</span> hoike.toml</code>
+<span class="comment"># Shipped feature set; plain `cargo build` has none</span>
+<span class="cmd">cargo build</span> --release \
+  --features <span class="flag">tls,metrics,pkcs11,dogtag-sync</span>
+<span class="comment"># Two binaries: hoike (~19 MB) and ahu (~3 MB)</span>
+<span class="cmd">./target/release/hoike</span> <span class="flag">--version</span></code>
         </div>
       </div>
     </div>
@@ -825,7 +860,7 @@
         </div>
         <div class="feature-card">
           <h3>hoike-sign</h3>
-          <p>CRL + syncrepl adapters, OCSP response &amp; CMS seal creation, PKCS#11, ML-DSA bridge, live nonce signing, key rotation.</p>
+          <p>CRL + directory adapters, issuance mirror, crypto provider layer (software + PKCS#11), OCSP response &amp; CMS seal creation, live nonce signing, key rotation.</p>
         </div>
         <div class="feature-card">
           <h3>hoike-server</h3>
@@ -856,6 +891,8 @@
           <ul>
             <li><a href="/doc/">Documentation</a></li>
             <li><a href="/doc/operator/configuration.html">Configuration</a></li>
+            <li><a href="/doc/operator/operations.html">Operations Runbook</a></li>
+            <li><a href="/doc/reference/changelog.html">Release Notes</a></li>
             <li><a href="/doc/compliance/rfc-support.html">RFC Compliance</a></li>
             <li><a href="/api/">API Reference</a></li>
           </ul>

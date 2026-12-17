@@ -45,12 +45,14 @@ nonce_policy = "live"
 
 Every request is signed fresh, including the client's nonce in the response. This provides the strongest replay protection but the lowest throughput — every request requires a signing operation.
 
-`live` works with an ECDSA signing key in either form:
+Since 0.3.1, `live` works with **every `sig_alg`** — ECDSA P-256, P-384 and P-521, RSA PKCS#1 v1.5, RSASSA-PSS, and ML-DSA — on either key backend, using the same provider path, mechanisms, and [`[crypto]` policy](configuration.md#crypto) as batch signing (earlier releases supported ECDSA P-256 only):
 
-- **File key** — `[ca.signing_key] type = "file"` with a PKCS#8 ECDSA key.
-- **PKCS#11 HSM key** — `[ca.signing_key] type = "pkcs11"`. Before serving, the HSM key proves ownership of the responder certificate by signing a preflight message that hoike verifies under the certificate's public key; the private key never leaves the module.
+- **File key** — `[ca.signing_key] type = "file"` with a PKCS#8 key whose type matches `sig_alg`.
+- **PKCS#11 HSM key** — `[ca.signing_key] type = "pkcs11"`. The key's public half is bound by an on-token self-test signature, and the live key must be the one `responder_cert` (or, for CA-direct signing, the configured issuer key) certifies; the private key never leaves the module. See [Signer Mode](signer.md#pkcs11--hsm-support).
 
-ML-DSA keys remain unsupported for live signing (`nonce_policy = "live"` with an ML-DSA `sig_alg` is a startup error).
+The **demo key stays ECDSA P-256 only** for live signing: `nonce_policy = "live"` with an ML-DSA `sig_alg` and `signing_key.type = "demo"` is a startup error, and the P-384, P-521 and RSA algorithms refuse a demo key outright.
+
+Live requests for one CA are **signed one at a time** — they are serialized behind a per-CA lock — so the signing latency of the key bounds that CA's nonce throughput. With an HSM, that means one token round trip per nonce-bearing request, and the PKCS#11 session pool is not exercised concurrently on this path.
 
 **`live` is only valid on signer or combined mode.** Configuring `nonce_policy = "live"` on an edge node is a **startup error**, because edge nodes have no signing keys.
 
@@ -98,4 +100,4 @@ The nonce policy directly affects the serving path:
 
 - **`ignore`**: O(1) hash lookup + O(log n) binary search in the bundle index. No cryptography at serving time.
 - **`forward`**: Same as `ignore` for non-nonce requests. Nonce-bearing requests add a network round-trip to the signer plus a signing operation. Latency depends on signer proximity and signing algorithm.
-- **`live`**: The signer looks up the CertID status from its loaded bundle (pre-signed response exists → status is known), then builds a fresh `SingleResponse` with that status and the client's nonce in `responseExtensions`, and signs it. This avoids a round-trip to the CA — the signer already has the data. Throughput is bounded by the signing rate (ECDSA P-256: fast; ML-DSA-65: slower).
+- **`live`**: The signer looks up the CertID status from its loaded bundle (pre-signed response exists → status is known), then builds a fresh `SingleResponse` with that status and the client's nonce in `responseExtensions`, and signs it. This avoids a round-trip to the CA — the signer already has the data. Throughput is bounded by the signing rate of the configured algorithm and key backend, one signature at a time per CA (software ECDSA P-256: fast; RSA and ML-DSA: slower; any HSM: the token's per-signature latency).

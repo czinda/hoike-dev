@@ -13,12 +13,18 @@ rules, and licensing requirements for contributing to hoike.
 3. **Make your changes** following the guidelines below
 4. **Run the full check suite** before committing:
    ```sh
-   cargo fmt --check
-   cargo clippy --workspace
+   cargo fmt --all -- --check
+   cargo clippy --workspace --all-targets --all-features -- -D warnings
    cargo test --workspace
+   cargo test --workspace --features tls,metrics,pkcs11,dogtag-sync
    ```
+   The all-features clippy run includes `embed-webui`, so build the web UI
+   first (`cd webui && npm ci && npm run build`). See [Testing](./testing.md)
+   for the optional SoftHSM2 and OpenSSL prerequisites.
 5. **Commit** with a clear message (see [Commit messages](#commit-messages))
-6. **Open a pull request** against `main`
+6. **Open a pull request** against `main`. CI runs the full pipeline --
+   including the container smoke test and the supply-chain audit -- on the
+   pull request; branch pushes alone do not trigger CI
 
 ## Code style
 
@@ -37,10 +43,10 @@ Do not override these in individual crates.
 
 ### Linting
 
-Run clippy with default settings:
+Run clippy as CI does, with every feature and warnings denied:
 
 ```sh
-cargo clippy --workspace
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
 Fix all warnings. Clippy lints should not be suppressed with
@@ -144,6 +150,37 @@ with Apache-2.0 and MIT. Common compatible licenses:
 GPL, LGPL, MPL-2.0, and AGPL dependencies are **not** compatible with
 `ahu`. They may be used in the GPL-licensed crates.
 
+This split is enforced, not just documented: `deny.toml` and
+`cargo deny check licenses bans sources` cover licences, banned crates (a
+second TLS stack: `openssl`, `openssl-sys`, `native-tls`) and source
+provenance. Run the supply-chain checks before opening a pull request that
+touches dependencies:
+
+```sh
+cargo audit --deny unsound --deny yanked
+cargo deny check licenses bans sources
+```
+
+### Third-party licence notices
+
+`THIRD-PARTY-LICENSES.md` carries the licence texts of every Rust crate the
+binaries statically link (for the shipped feature set on all four release
+targets) and of the npm packages the embedded web UI is built from. It
+ships in every release archive and in the container image. **Any change to
+`Cargo.lock` or `webui/package-lock.json` must regenerate it**:
+
+```sh
+cargo install --locked cargo-about@0.9.3 --features cli   # pinned version
+cargo fetch --locked
+(cd webui && npm ci --no-audit --no-fund)
+scripts/third-party-licenses.sh            # rewrite the file
+scripts/third-party-licenses.sh --check    # what CI runs
+```
+
+The Security Audit CI job runs `--check` on every event and fails a
+dependency change that did not regenerate the file. Another cargo-about
+version may render the same tree differently, so use the pinned one.
+
 ## Commit messages
 
 Use conventional-style messages:
@@ -211,9 +248,12 @@ assistance.
 
 Before submitting a PR, verify:
 
-- [ ] `cargo fmt --check` passes
-- [ ] `cargo clippy --workspace` has no warnings
-- [ ] `cargo test --workspace` passes (the full workspace test suite)
+- [ ] `cargo fmt --all -- --check` passes
+- [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes
+- [ ] `cargo test --workspace` passes, with and without
+      `--features tls,metrics,pkcs11,dogtag-sync`
+- [ ] Dependency changes pass `cargo audit` and `cargo deny`, and
+      `THIRD-PARTY-LICENSES.md` is regenerated
 - [ ] `cargo doc --workspace --no-deps` builds without warnings
 - [ ] New public APIs have doc comments
 - [ ] New behavior has test coverage
@@ -226,8 +266,8 @@ Before submitting a PR, verify:
 File issues on the [GitHub issue tracker](https://github.com/czinda/hoike/issues).
 Include:
 
-- hoike version (the release tag or source commit you built from; a
-  `--version` flag is not implemented yet)
+- hoike version (`hoike --version`, plus the source commit if you built
+  from source)
 - Rust version (`rustc --version`)
 - Operating system
 - Steps to reproduce
