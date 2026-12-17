@@ -40,7 +40,8 @@ Live requests for one CA are signed one at a time, so an HSM's signing latency
 bounds that CA's nonce throughput.
 
 **What did not change.** CMS bundle seals are still P-256 or ML-DSA — that is
-all the `ahu` verifier knows. The dual-algorithm path (`--dual-alg`) is still
+all the `ahu` verifier knows — and a configured seal key is always P-256
+(see [CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms)). The dual-algorithm path (`--dual-alg`) is still
 a P-256 plus ML-DSA pairing. There is no Ed25519, Ed448 or SLH-DSA.
 
 ## Verification
@@ -301,8 +302,8 @@ PKCS#11 probe against SoftHSM2.
 On the released 0.3.1 x86_64 archive, against SoftHSM2: the probe and a
 signed, verified bundle for an RSA 3072 key (`rsa-pss-sha384`), an RSA 4096
 key (`rsa-pkcs1-sha512`) and a P-384 key (`ecdsa-p384`), each with a delegated
-`responder_cert`. Not run here: P-521, ML-DSA on a token, and any hardware
-HSM.
+`responder_cert`. Not run by hand for this page, but covered by the test suites below: P-521
+and ML-DSA on a token. Not run anywhere: a hardware HSM.
 
 One cosmetic gap: for an RSASSA-PSS response `hoike query` prints the
 algorithm as its OID (`1.2.840.113549.1.1.10`) rather than a name.
@@ -311,18 +312,21 @@ algorithm as its OID (`1.2.840.113549.1.1.10`) rather than a name.
 
 At the `v0.3.1` tag the test suites pass at 373 (default features) and 427
 (with `tls,metrics,pkcs11,dogtag-sync`). They include interoperability tests
-against the OpenSSL command line, and a SoftHSM2-backed test that covers
-ECDSA on three curves and both RSA paddings end to end and runs in CI.
+against the OpenSSL command line for the nine classical algorithms, and a
+SoftHSM2-backed test that covers ECDSA on three curves and both RSA paddings
+end to end and runs in CI.
 
-Not exercised by any test at the tag: ML-DSA on a token (SoftHSM2 has none)
-and any vendor HSM. On `main` since the release, a `pqc` CI job tests ML-DSA
-against OpenSSL 3.5 and on a Kryoptic software token, and the suites pass at
-377 and 432; see the [Release Notes](../releases/release-notes.md).
+On `main` since the tag the suites pass at 377 and 432. They add ML-DSA
+interoperability against OpenSSL 3.5 and a Kryoptic-backed test that covers
+ML-DSA-44, -65 and -87 on a token. All run in CI.
 
 > **ML-DSA key files from OpenSSL do not load in 0.3.1.** `openssl genpkey
 > -algorithm ML-DSA-65` writes the RFC 9881 `both` form, and 0.3.0 and 0.3.1
-> read only the bare `seed` form. The fix is on `main`, after the tag. Until a
-> release carries it, write the key in seed form or build `main`. The repository's
+> read only the bare `seed` form. The fix is on `main`, after the tag. See
+> [ML-DSA key files](../compliance/pqc.md#ml-dsa-key-files).
+
+Not exercised by any test: a vendor HSM. SoftHSM2 and Kryoptic are software
+tokens. The repository's
 [cryptographic inventory](https://github.com/czinda/hoike/blob/main/docs/crypto-inventory-2026-12-16.md)
 lists every cryptographic operation, where it lives, and what is not yet
 built — including an OpenSSL provider and any FIPS mode.

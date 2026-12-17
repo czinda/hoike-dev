@@ -25,7 +25,8 @@ them. To use them now, build `main` from source.
   --pq-signing-key`. With the `both` form the seed must derive the expanded
   key stored beside it. A file holding only the expanded key (OpenSSL's
   `priv-only`) is still refused, because no seed can be recovered from it,
-  and the error now says so.
+  and the error now says so. See
+  [ML-DSA key files](../compliance/pqc.md#ml-dsa-key-files).
 - **ML-DSA is tested against independent implementations.** A new CI job
   (`pqc`, Debian 13) checks ML-DSA-44/65/87 against OpenSSL 3.5: OpenSSL
   generates the keys and certificates, hoike signs, and `openssl ocsp`
@@ -97,7 +98,9 @@ reference is [Signature Algorithms and Crypto Policy](../operator/crypto-policy.
 Tests: 373 on default features, 427 with `tls,metrics,pkcs11,dogtag-sync`,
 including a SoftHSM2-backed PKCS#11 test in CI. At the tag, ML-DSA on a token
 and vendor HSMs are not exercised. The policy does not yet govern CMS seals or CRL
-verification, and `hoike check` does not evaluate it for file keys.
+verification, `hoike check` does not evaluate it for file keys, and a
+configured seal key is P-256 only — a `pqc-only` deployment still seals its
+bundles with ECDSA.
 
 ### Fixes from running the 0.3.0 artifacts
 
@@ -134,6 +137,11 @@ artifacts.
   exceed the CA's CRL publication interval. Behaviour is unchanged since
   0.3.0; only the documentation was wrong. See the
   [Operations Runbook](../operator/operations.md#1-the-one-number-the-signer-outage-budget).
+- **Three examples on this site did not work and are corrected.** The gossip
+  page gave `hoike keygen --gossip`; there is no such command, and identity
+  keys are made with `openssl genpkey -algorithm ed25519`. The post-quantum
+  page showed `hoike sign` with flags that do not exist, and a `--seal-key`
+  example with an ML-DSA key, which every release rejects.
 
 Two defects were found while checking this site against the binaries and are
 **open**: an unrecognised `server.mode` is accepted and runs serving-only, so

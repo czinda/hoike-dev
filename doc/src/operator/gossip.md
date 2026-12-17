@@ -91,11 +91,15 @@ Any other `auth_mode` value fails configuration. The legacy `peer_keys` array (a
 Each node signs its generation and urgent-revocation broadcasts with an Ed25519 PKCS#8 private key configured as `identity_key`. Generate one per node:
 
 ```bash
-hoike keygen --gossip -o /etc/hoike/gossip.key
-chmod 600 /etc/hoike/gossip.key
+openssl genpkey -algorithm ed25519 -out /etc/hoike/gossip/edge-01.key
+chmod 600 /etc/hoike/gossip/edge-01.key
+openssl pkey -in /etc/hoike/gossip/edge-01.key -pubout -out /etc/hoike/gossip/edge-01.pub
 ```
 
-The key file contains the Ed25519 private key. Protect it with appropriate file permissions.
+hoike has no key-generation command of its own. The first file is the PKCS#8
+private key for `identity_key`; the second is the public key other nodes list
+under `peer_identities`. Both PEM and DER are accepted. Protect the private
+key with file permissions; the public key is not secret.
 
 ### Peer identities
 

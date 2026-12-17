@@ -749,8 +749,9 @@ handle is reopened and retried once and recorded as
 maintenance is expected, a steady stream means the token or its network path
 is unhealthy. `pkcs11_provider_opened` and `pkcs11_key_loaded` mark each open.
 Live nonce signing for one CA is serialised, so the HSM's signing latency
-bounds that CA's nonce throughput. Hardware ML-DSA and vendor HSMs are not
-exercised by this repository's tests (§15).
+bounds that CA's nonce throughput. The repository's tests exercise two
+software tokens — SoftHSM2, and Kryoptic for ML-DSA — and no vendor HSM
+(§15).
 
 ---
 
