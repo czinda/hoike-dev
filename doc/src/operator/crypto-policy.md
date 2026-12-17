@@ -42,7 +42,8 @@ Live requests for one CA are signed one at a time, so an HSM's signing latency
 bounds that CA's nonce throughput.
 
 **What did not change.** CMS bundle seals are still P-256 or ML-DSA — that is
-all the `ahu` verifier knows. The dual-algorithm path (`--dual-alg`) is still
+all the `ahu` verifier knows — and a configured seal key is always P-256
+(see [CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms)). The dual-algorithm path (`--dual-alg`) is still
 a P-256 plus ML-DSA pairing. There is no Ed25519, Ed448 or SLH-DSA.
 
 ## Verification
@@ -295,21 +296,24 @@ signer-mode node with an RSA-PSS key generated, admitted and served its bundle
 and `hoike query` returned the revoked status under an RSA-PSS signature; a
 P-256 key with `--sig-alg ecdsa-p384` was refused (`key/algorithm mismatch`);
 `--demo-key` with `ecdsa-p384` was refused; the policy refusals above; and the
-PKCS#11 probe against SoftHSM2. Not run here: P-521, RSA on a token, ML-DSA on
-a token, and any hardware HSM.
+PKCS#11 probe against SoftHSM2. Not run by hand for this page, but covered by
+the test suites below: P-521, RSA on a token and ML-DSA on a token. Not run
+anywhere: a hardware HSM.
 
 One cosmetic gap: for an RSASSA-PSS response `hoike query` prints the
 algorithm as its OID (`1.2.840.113549.1.1.10`) rather than a name.
 
 ## What is tested
 
-The test suites pass at 373 (default features) and 427 (with
+The test suites pass at 377 (default features) and 432 (with
 `tls,metrics,pkcs11,dogtag-sync`). They include interoperability tests
-against the OpenSSL command line, and a SoftHSM2-backed test that covers
-ECDSA on three curves and both RSA paddings end to end and runs in CI.
+against the OpenSSL command line for every algorithm, ML-DSA included
+(OpenSSL 3.5); a SoftHSM2-backed test that covers ECDSA on three curves and
+both RSA paddings end to end; and a Kryoptic-backed test that covers
+ML-DSA-44, -65 and -87 on a token. All run in CI.
 
-Not exercised by any test: ML-DSA on a hardware token (SoftHSM2 has none) and
-any vendor HSM. The repository's
+Not exercised by any test: a vendor HSM. SoftHSM2 and Kryoptic are software
+tokens. The repository's
 [cryptographic inventory](https://github.com/czinda/hoike/blob/main/docs/crypto-inventory-2026-12-16.md)
 lists every cryptographic operation, where it lives, and what is not yet
 built — including an OpenSSL provider and any FIPS mode.

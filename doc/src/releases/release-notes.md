@@ -60,10 +60,31 @@ reference is [Signature Algorithms and Crypto Policy](../operator/crypto-policy.
 - Response verification checks the responder certificate's key type and curve
   against the signature algorithm instead of assuming P-256.
 
-Tests: 373 on default features, 427 with `tls,metrics,pkcs11,dogtag-sync`,
-including a SoftHSM2-backed PKCS#11 test in CI. Hardware ML-DSA and vendor
-HSMs are not exercised. The policy does not yet govern CMS seals or CRL
-verification, and `hoike check` does not evaluate it for file keys.
+**Fixed**
+
+- **ML-DSA keys written by OpenSSL load.** `openssl genpkey -algorithm
+  ML-DSA-65` writes the seed and the expanded key together; hoike read only
+  the bare seed form and refused the file (`key does not contain a valid
+  ML-DSA-44, ML-DSA-65, or ML-DSA-87 PKCS#8 private key`). Both forms now
+  load. An expanded-key-only file is still refused,
+  with an error that says why. See
+  [ML-DSA key files](../compliance/pqc.md#ml-dsa-key-files).
+
+**Tested against independent implementations**
+
+- ML-DSA-44/65/87 against OpenSSL 3.5: keys, certificates and CRLs from
+  OpenSSL, and every hoike response verified by `openssl ocsp`.
+- ML-DSA on a PKCS#11 token, against Kryoptic 1.5.5, beside the existing
+  SoftHSM2 test.
+- The PostgreSQL and MariaDB mirror backends against live servers
+  (PostgreSQL 14 and 17, MariaDB 10.11 and 11.4). These ten tests existed
+  but had never run in CI.
+
+Tests: 377 on default features, 432 with `tls,metrics,pkcs11,dogtag-sync`.
+Vendor HSMs are not exercised. The policy does not yet govern CMS seals or
+CRL verification, `hoike check` does not evaluate it for file keys, and a
+configured seal key is P-256 only — a `pqc-only` deployment still seals its
+bundles with ECDSA.
 
 ### Fixes from running the 0.3.0 artifacts
 
@@ -99,8 +120,12 @@ is in the 0.3.0 artifacts.
   `validity_secs` minus the age of the newest CRL, and `validity_secs` must
   exceed the CA's CRL publication interval. Behaviour is unchanged since
   0.3.0; only the documentation was wrong. See the
-  [Operations Runbook](../operator/operations.md#1-the-one-number-the-signer-outage-budget)
-  (proposed in [czinda/hoike#9](https://github.com/czinda/hoike/pull/9)).
+  [Operations Runbook](../operator/operations.md#1-the-one-number-the-signer-outage-budget).
+- **Three examples on this site did not work and are corrected.** The gossip
+  page gave `hoike keygen --gossip`; there is no such command, and identity
+  keys are made with `openssl genpkey -algorithm ed25519`. The post-quantum
+  page showed `hoike sign` with flags that do not exist, and a `--seal-key`
+  example with an ML-DSA key, which every release rejects.
 
 Two defects were found while checking this site against the binaries and are
 **open**: an unrecognised `server.mode` is accepted and runs serving-only, so

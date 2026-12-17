@@ -124,9 +124,33 @@ and verification:
 - Bundle creation with ML-DSA signatures
 - Bundle verification of ML-DSA seals
 - Round-trip: sign with ML-DSA, bundle, load, verify
+- On `main` after 0.3.0: interoperability with OpenSSL 3.5, ML-DSA keys on a
+  Kryoptic PKCS#11 token, and every RFC 9881 private-key encoding
 
 ```sh
 cargo test -p hoike-sign -- ml_dsa
+```
+
+### Tests that need outside software
+
+Some tests need software that is not always installed. They skip with a
+`SKIPPED:` note on stderr when it is missing — they are never `#[ignore]`d —
+and each has a variable that turns the skip into a failure, which CI sets so
+that a missing dependency cannot pass silently. The last three rows are on
+`main` after 0.3.0.
+
+| Tests | Need | Must-run variable |
+|---|---|---|
+| PKCS#11 against SoftHSM2 (`pkcs11_softhsm`) | `softhsm2`, `opensc`, `openssl` | `HOIKE_REQUIRE_SOFTHSM` |
+| PKCS#11 with ML-DSA against Kryoptic (`pkcs11_kryoptic`) | the Kryoptic module, found through `HOIKE_KRYOPTIC_MODULE` or a standard path | `HOIKE_REQUIRE_KRYOPTIC` |
+| ML-DSA against OpenSSL (in `crypto_agility`) | `openssl` 3.5 or later | `HOIKE_REQUIRE_OPENSSL_MLDSA` |
+| PostgreSQL and MariaDB mirrors (`mirror::`, with `--features mirror-postgres,mirror-mariadb`) | servers reachable at `HOIKE_TEST_PG_DSN` and `HOIKE_TEST_MY_DSN` | `HOIKE_REQUIRE_SQL_MIRRORS` |
+
+```sh
+# The SQL mirror tests against local servers
+HOIKE_TEST_PG_DSN='postgres://hoike:secret@127.0.0.1:5432/hoike_mirror?sslmode=disable' \
+HOIKE_TEST_MY_DSN='mysql://hoike:secret@127.0.0.1:3306/hoike_mirror?ssl-mode=DISABLED' \
+  cargo test -p hoike-sign --features mirror-postgres,mirror-mariadb mirror::
 ```
 
 ## Test data and fixtures
@@ -243,8 +267,13 @@ archives plus SHA-256 checksums. See
 [Release Artifacts](../releases/artifacts.md).
 
 Not covered by CI: a live 389 DS, a hardware HSM, power-loss behaviour,
-the RPM spec (never built), and the web UI beyond type-checking. Two
-further checks are merged to `main` for the release after 0.3.0
-([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)) and are not part of
-0.3.0: a glibc-floor gate on the `-gnu` archives and a
-third-party-licence inventory check.
+the RPM spec (never built), and the web UI beyond type-checking. Four
+further checks are merged to `main` for the release after 0.3.0 and are not
+part of 0.3.0: a glibc-floor gate on the `-gnu` archives and a
+third-party-licence inventory check
+([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)); and two test
+jobs ([czinda/hoike#10](https://github.com/czinda/hoike/pull/10)) —
+**SQL mirrors**, which runs the mirror suite against live PostgreSQL (14
+and 17) and MariaDB (10.11 and 11.4), and **ML-DSA interop**, which runs
+the OpenSSL 3.5 and Kryoptic tests in a Debian 13 container. Both gate
+image publication.
