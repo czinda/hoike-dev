@@ -132,7 +132,7 @@ key_label   = "ocsp-signing"
 pin_env     = "HOIKE_HSM_PIN"
 ```
 
-Omit `pin` and `pin_env` to prompt interactively at startup (recommended for production). Documented HSM module paths: Thales Luna, Entrust nShield, Utimaco CryptoServer, FutureX Vectera, Kryoptic (testing).
+`hoike serve`, scheduled and on-demand signing never prompt for a PIN: they resolve it from `pin`, then `pin_env`, and the signing pass fails if neither yields one. Only the one-shot `hoike sign` command can prompt interactively. Documented HSM module paths: Thales Luna, Entrust nShield, Utimaco CryptoServer, FutureX Vectera, Kryoptic (testing).
 
 **Demo key** (testing only — produces a warning):
 ```toml
@@ -200,7 +200,7 @@ key_label   = "ocsp-signing"
 pin_env     = "HOIKE_HSM_PIN"
 ```
 
-Omit `pin` and `pin_env` to prompt interactively at startup (recommended for production). Exercised against SoftHSM2 and Kryoptic; the Thales Luna, Entrust nShield, Utimaco CryptoServer and FutureX Vectera module paths are documented but **not qualified against the hardware**.
+The server never prompts for a PIN — set `pin_env` (or `pin`); only the one-shot `hoike sign` command prompts interactively. Exercised against SoftHSM2 and Kryoptic; the Thales Luna, Entrust nShield, Utimaco CryptoServer and FutureX Vectera module paths are documented but **not qualified against the hardware**.
 
 > **0.3.1 (merged to `main`, not yet tagged)** extends PKCS#11 signing from ECDSA P-256 and ML-DSA to P-384, P-521, RSA PKCS#1 v1.5 and RSASSA-PSS, adds `key_id` and a session pool, binds the key's public half with an on-token self-test, and makes `hoike check` and `hoike serve` probe the token before anything is signed. A delegated responder key whose public half is not on the token then needs `responder_cert`. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
 

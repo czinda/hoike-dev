@@ -201,7 +201,7 @@ module      = "/usr/lib/libCryptoki2_64.so"   # Vendor PKCS#11 library
 token_label = "hoike-partition"                # Token/partition name
 key_label   = "ocsp-signing"                   # CKA_LABEL of the signing key
 pin_env     = "HOIKE_HSM_PIN"                  # Read PIN from env var
-# Omit pin/pin_env and hoike prompts interactively at startup
+# Set pin_env (or pin); the server never prompts and fails without one
 ```
 
 **Demo key** (testing only — refuses to run in production intent):
