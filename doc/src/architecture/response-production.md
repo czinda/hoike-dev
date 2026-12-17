@@ -103,11 +103,26 @@ hoike follows RFC 9919 Section 5 and RFC 6960 for timestamp formatting:
 ### Validity computation
 
 ```
-thisUpdate = generation_time
-nextUpdate = min(generation_time + validity_secs + jitter(serial),
+thisUpdate = source.thisUpdate
+nextUpdate = min(source.thisUpdate + validity_secs + jitter(serial),
                  source.nextUpdate)
 producedAt = generation_time
 ```
+
+`source.thisUpdate` is the snapshot instant of the revocation source, not
+the time of signing:
+
+| Source | `source.thisUpdate` | `source.nextUpdate` |
+|---|---|---|
+| CRL | The CRL's own `thisUpdate` | The CRL's own `nextUpdate` |
+| Directory (`dogtag-sync`) | When the signer read the mirror -- effectively the generation time | 24 hours after that |
+
+So with a CRL source, signing the same CRL again produces a new epoch and a
+new `producedAt` but the same validity window; only a newer CRL moves it. If
+the CRL is already older than `validity_secs`, the signer refuses to produce
+(`generated response would already be expired`). With a directory source,
+`validity_secs` above 86400 has no effect, and at the default 86400 the
+24-hour cap removes the jitter.
 
 Every entry in a generation shares one `thisUpdate`; only `nextUpdate`
 varies. The bundle manifest records the envelope -- `this_update_min`,

@@ -37,7 +37,7 @@ The table describes the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) 
 
 ### Freshness and response validity
 
-The signed response window is derived from the source, never the other way round. `validity_secs` and batch jitter can shorten a response's `nextUpdate` but cannot extend it past the CRL's own `nextUpdate`. If a CA publishes short-lived CRLs, `batch_interval` must be shorter still; `hoike check` warns when the configured interval cannot keep responses fresh.
+The signed response window is derived from the source, never the other way round. `validity_secs` and batch jitter can shorten a response's `nextUpdate` but cannot extend it past the CRL's own `nextUpdate`. A response's `thisUpdate` is the CRL's own `thisUpdate`, so its validity counts from when the CA issued the CRL, not from when hoike signed: `validity_secs` must be longer than the CA's CRL publication interval, and signing the same CRL again does not extend the window. Nothing in `hoike check` warns about a `validity_secs` that is too short; a CRL older than `validity_secs` makes the signing pass fail with `generated response would already be expired`. See the [Operations Runbook](./operations.md#1-the-one-number-the-signer-outage-budget).
 
 ### Why a CRL is always `partial`
 
