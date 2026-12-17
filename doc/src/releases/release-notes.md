@@ -1,0 +1,261 @@
+# Release Notes
+
+What changed in each release, written for the person deciding whether and how
+to upgrade. The authoritative, complete record is
+[`CHANGELOG.md`](https://github.com/czinda/hoike/blob/main/CHANGELOG.md) in the
+repository; [Upgrading](../operator/upgrading.md) lists the per-version
+breaking changes and migrations.
+
+Status words on this page describe *implementation*, never production
+qualification or any certification. [Delivery Status](./delivery-status.md)
+separates what is built from what is qualified.
+
+## 0.3.1 — merged to `main`, not yet tagged
+
+**There is no 0.3.1 release.** The workspace version on `main` is 0.3.1 and
+its changelog section is dated 2026-12-17, but no tag, archive or image
+exists; every download is still 0.3.0. To run it, build `main` from source.
+
+### Cryptographic agility
+
+More signature algorithms, on file keys and on HSMs. The ahu bundle format is
+unchanged and existing configurations parse unchanged. The operator-facing
+reference is [Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
+
+**Added**
+
+- **RSA and larger-curve OCSP signing.** `sig_alg` and `hoike sign --sig-alg`
+  accept `ecdsa-p384`, `ecdsa-p521`, `rsa-pkcs1-sha256|384|512` and
+  `rsa-pss-sha256|384|512` for file keys, alongside `ecdsa-p256` and ML-DSA.
+  RSA keys from 2048 to 8192 bits. Demo keys stay P-256/ML-DSA and are
+  refused, not substituted, for the new algorithms.
+- **PKCS#11 signing for every algorithm**, through a provider that discovers
+  mechanisms from the token, prefers combined mechanisms, never falls back to
+  software, finds keys by `key_label` and/or `key_id`, and pools sessions
+  (`session_pool_size`, default 4) with one-shot recovery.
+- **`hoike check` and `hoike serve` probe PKCS#11 tokens**: open the token,
+  report the mechanism, locate the key, verify an on-token self-test
+  signature, apply policy, confirm `responder_cert` certifies the key. Failure
+  exits 1; the server refuses to start.
+- **Live nonce signing for every algorithm** on file and PKCS#11 keys
+  (previously ECDSA P-256 only).
+- **`[crypto]` policy**: profiles `compatibility` (default), `enterprise`,
+  `high-assurance`, `cnsa-1.0`, `pqc-only`, `cnsa-2.0`, with overrides,
+  enforced on every signing pass before a key is used.
+- **Wider verification**: `ahu verify` and CRL sources accept ECDSA
+  P-384/P-521 and RSASSA-PSS issuers and responders.
+- A cryptographic provider layer (`hoike_sign::crypto`), interoperability
+  tests against the OpenSSL command line, and a
+  [cryptographic inventory](https://github.com/czinda/hoike/blob/main/docs/crypto-inventory-2026-12-16.md).
+
+**Changed — check before upgrading a signer**
+
+- A PKCS#11 key's public half is now established at load by an on-token
+  self-test. A token that exposes no public key for a delegated responder key
+  needs `responder_cert` configured; previously such a key was used unverified.
+- A file key whose type does not match `sig_alg`, or a `responder_cert` that
+  does not certify the file key, now fails the signing pass. Previously a
+  mismatched responder certificate was embedded and produced responses relying
+  parties could not verify.
+- Response verification checks the responder certificate's key type and curve
+  against the signature algorithm instead of assuming P-256.
+
+Tests: 373 on default features, 427 with `tls,metrics,pkcs11,dogtag-sync`,
+including a SoftHSM2-backed PKCS#11 test in CI. Hardware ML-DSA and vendor
+HSMs are not exercised. The policy does not yet govern CMS seals or CRL
+verification, and `hoike check` does not evaluate it for file keys.
+
+### Fixes from running the 0.3.0 artifacts
+
+Merged to `main` in [czinda/hoike#6](https://github.com/czinda/hoike/pull/6) and
+recorded under 0.3.1 in the changelog. None changes how the responder answers, and none
+is in the 0.3.0 artifacts.
+
+- **Licence texts ship with the binaries.** Release archives add `LICENSE`,
+  `LICENSE-APACHE`, `LICENSE-MIT`, `THIRD-PARTY-LICENSES.md`, `README.md` and
+  `CHANGELOG.md`, and the packaging step fails if any is missing. The container
+  image carries the licence files and notices in `/usr/share/doc/hoike/`, and
+  the container smoke test checks for them.
+- **`THIRD-PARTY-LICENSES.md`.** The licence texts of the 307 Rust crates the
+  binaries statically link (for the shipped feature set on all four release
+  targets) and of the 24 npm packages the embedded web UI is built from.
+  Generated from the lockfiles by `scripts/third-party-licenses.sh`; the
+  Security Audit CI job fails a dependency change that does not regenerate it.
+- **A gated glibc floor.** `scripts/check-glibc-floor.sh` fails a release
+  build whose `hoike` or `ahu` needs a glibc newer than 2.38. The floor used to
+  be whatever the CI runner's headers made it.
+- **"Which release artifact" guidance** — which archive runs on which
+  distribution, and that the musl build cannot sign through PKCS#11. On this
+  site: [Release Artifacts](./artifacts.md).
+- **Documentation corrected against the running binaries.** The runbook's
+  description of `rotation_command` (it runs as `sh -c <command>` with no
+  arguments), the all-CA signing route (`POST /api/admin/sign/all`), the
+  duplicate-entry-key trap (zero-padding, not any repeat) and the README's
+  binary sizes. This site already carries the corrected text.
+
+One defect was found while checking this site against 0.3.0 and is **open**:
+an unrecognised `server.mode` is accepted and runs serving-only, so a typo of
+`signer` or `combined` silently disables signing. See
+[Delivery Status](./delivery-status.md#open-defects).
+
+## 0.3.0 — 2026-12-16
+
+*Release readiness and operability.* The OCSP data plane's decisions are
+unchanged: request parsing, routing, bundle admission and status selection
+answer exactly as in 0.2.0. What changed is everything around them — what the
+published artifacts contain, how the project is built and gated, and what an
+operator is given to run it.
+
+Both test suites pass — **345** tests on default features and **394** with
+`tls,metrics,pkcs11,dogtag-sync` — alongside a clean
+`cargo clippy --all-features -D warnings`, `cargo audit` and `cargo deny`.
+
+### If you only read one section
+
+- **Published artifacts now have the management plane.** 0.2.0's binaries and
+  image were built with cargo's defaults: no admin or metrics TLS, no
+  `/metrics`, no directory source, no HSM support, no web UI. 0.3.0 builds
+  everything with `tls,metrics,pkcs11,dogtag-sync,embed-webui`.
+- **The container image works.** The 0.2.0 image could not start on any host.
+  The 0.3.0 image is run and scanned in CI before it is pushed.
+- **`metrics_listen` without the `metrics` feature is now refused** at startup
+  and by `hoike check`. It used to bind the port and answer every scrape with
+  HTTP 503. This is the one change that can stop a previously "working"
+  configuration from starting — see [Upgrading](../operator/upgrading.md).
+- **There is an operations runbook, deployment packaging and alerting rules.**
+  See [Operations Runbook](../operator/operations.md),
+  [Deployment Packaging](../operator/deployment.md) and
+  [Monitoring and Alerting](../operator/monitoring.md).
+
+### Security
+
+- **Dependency advisories closed.** `cargo audit` reported seven advisories
+  and five yanked crates; all are resolved. `serde_json` 1.0.157
+  (RUSTSEC-2026-0650, -0649, -0659), `url` 2.5.9 (RUSTSEC-2026-0592), `rustix`
+  1.1.6 (RUSTSEC-2026-0486), `quinn-udp` 0.5.16 (RUSTSEC-2026-0538), and the
+  yanked `ecdsa`, `serde` family and `pin-project-lite` releases. Two needed
+  dependency bumps: `ed25519-dalek` 2 → 3 (carrying `curve25519-dalek` 5.1.0,
+  RUSTSEC-2026-0620, under the Ed25519 verification that authenticates gossip)
+  and `rusqlite` 0.32 → 0.44 (`libsqlite3-sys` 0.41, RUSTSEC-2026-0459, in the
+  issuance mirror). Neither required a source change.
+- **`rustls-pemfile` removed from first-party code.** PEM loading for admin
+  TLS and the LDAPS CA bundle now uses `rustls::pki_types::pem::PemObject`.
+  The unmaintained crate (RUSTSEC-2025-0134) remains only transitively,
+  through `axum-server`.
+- **Serials query parameters are bounded.** `?ca=` is capped at 256 bytes and
+  `?cursor=`, `?since=` and the `/{serial}` path segment at 1 KiB, checked
+  before the audit line is written. An authenticated Viewer could previously
+  spend arbitrary allocation and audit-log volume on one request.
+- **Web UI dependencies updated** — React Router 7.18.7, Vite 6.4.6,
+  cross-spawn 7.1.2, typescript-eslint 8.76.0; CI and the image builder use
+  Node 24 LTS. High and critical npm findings block publication.
+- **Release gates.** Pull requests run the container smoke test and scan the
+  image's OS packages for high and critical vulnerabilities. Publication waits
+  for the audit, the platform tests, all four archive builds, the deployment
+  checks, the enclave job and the container checks, and the release job
+  verifies all four archive checksums.
+
+### Added
+
+- **Bundle identity.** The signer assigns each generation a UUIDv7
+  `bundle_id`; previously every bundle carried the nil UUID. It appears in
+  `ahu inspect`, in the `signer_generation` and `bundle_install*` audit
+  events, in `POST /api/admin/sign*` responses, in `GET /api/admin/bundles`
+  and as a Bundle ID column in the web UI. A bundle materialized by
+  `ahu apply` gets an identity derived from the delta-chain head digest
+  (UUIDv8) rather than inheriting its base's, so replaying a chain reproduces
+  the same id while two distinct artifacts never share one.
+- **`hoike query --cert FILE --issuer FILE`.** The diagnostic client takes
+  certificate files (PEM or DER) instead of pre-extracted base64 preimages,
+  prints the derived issuer hashes so they can be compared with
+  `ahu inspect`, and refuses a pair where the issuer did not issue the
+  certificate. `--issuer-name-b64` / `--issuer-key-b64` still work and produce
+  a byte-identical CertID.
+- **`hoike --version` and `ahu --version`.**
+- **Routing-collision metric.** `hoike_routing_collisions_total{ca}` and
+  `hoike_routing_collision_scopes{ca}`, plus a `routing_collision` audit
+  event, for two configured scopes answering for one serial under the same
+  issuer hashes.
+- **`deploy/` — reference packaging.** Hardened systemd units for the edge,
+  signer and combined profiles (exposure 1.1 and 1.5 under
+  `systemd-analyze security`), sysusers and tmpfiles fragments, an RPM spec
+  that splits `ahu` into its own Apache-2.0 OR MIT subpackage, a two-tier
+  compose example, and a configuration template that deliberately will not
+  start until a CA scope is added. The RPM spec has **not** been built or
+  installed on RHEL 9.
+- **Seventeen Prometheus alerts and a Grafana dashboard**, each alert with a
+  promtool unit test that drives the series and asserts it fires. The
+  dashboard (twelve graphs in three rows) uses only metrics the server
+  actually emits.
+- **Enclave (air-gapped) CI job.** `scripts/enclave-smoke.sh` runs the whole
+  offline path from an empty directory and asserts an authenticated
+  installation, a rejected replay of an older generation, `GOOD` / `REVOKED` /
+  `unauthorized` answers, and that no private key material crossed the gap.
+- **Operations runbook** (`docs/operations.md`, 15 sections).
+- **`cargo deny` gate** covering licences, banned crates (a second TLS stack:
+  `openssl`, `openssl-sys`, `native-tls`) and source provenance.
+- **A release profile**: thin LTO, one codegen unit, stripped symbols, and
+  `panic = "abort"` so a panicking signer crashes cleanly rather than
+  unwinding while it holds the writer lock.
+- **`CHANGELOG.md`.**
+
+### Changed
+
+- **Shipped artifacts carry the management plane** (above).
+- **`metrics_listen` without the `metrics` feature is refused** (above).
+- **CI runs on every push**, and the security audit and container jobs —
+  which their own trigger conditions had made unreachable — now gate every
+  pull request. GitLab gained an equivalent supply-chain audit job.
+- **`hoike check` labels build and transport failures `Build/transport:`**
+  rather than `Mode:`.
+- **Container base images are pinned** to one Debian release on both stages:
+  `rust:1.97-slim-trixie` and `distroless/cc-debian13:nonroot`.
+
+### Fixed
+
+- **The container image could not start, and never could** (glibc mismatch
+  between a floating build stage and a Debian 12 runtime).
+- **`cargo check -p hoike-sign --features pkcs11` failed** for any downstream
+  crate depending on `hoike-sign` with `pkcs11` alone.
+- **Bundle errors in `hoike check` name the file.** A missing bundle used to
+  print a bare `No such file or directory` with no path.
+- **The empty NIAP heading in `hoike check`.** An edge with no management or
+  inter-component channels now says so — `None configured — the OCSP data
+  plane on server.listen is the only channel, and it is plaintext by design` —
+  instead of printing a heading with nothing under it.
+- **The shipped RPM configuration template could never be initialized**
+  (`state_db` nested the bundle directory). All packaging now uses
+  `/var/lib/hoike/state`.
+- **The security target named the wrong version and runtime base**; both
+  protection-profile targets now say 0.3.0 and `cc-debian13`, and
+  FPT_IDV_EXT.1 moves from Gap to Met.
+
+### Known issues in the 0.3.0 artifacts
+
+See [Release Artifacts](./artifacts.md#known-issues-in-the-030-artifacts): the
+`-gnu` archives need glibc 2.38, the musl archive cannot sign through PKCS#11,
+and the archives and image carry no licence texts (fixed for the next
+release).
+
+Two defects in the software itself are recorded and open:
+
+- **`key_rotation.check_interval_hours` does nothing.** The key is parsed and
+  never read. The responder certificate is checked before startup and before
+  every generation pass, so the effective cadence is `batch_interval`.
+- **A revoked serial repeated in `--good-serials` with different zero-padding
+  produces a bundle that fails at load.** `hoike sign` exits 0; admission
+  rejects the bundle with `duplicate entry key`. A byte-identical serial is
+  fine (revocation wins). Run `hoike check` against a bundle before it leaves
+  the signer.
+
+## 0.2.0 — 2026-08-29
+
+The first tagged release
+([v0.2.0](https://github.com/czinda/hoike/releases/tag/v0.2.0)): four platform
+archives with checksums, and a container image. Development then continued for
+72 commits under the same crate version without a release — the October 2026
+audit remediation, the SQL issuance mirror, the Dogtag change feeds and the
+serials query API all landed in that window and are first *released* in 0.3.0.
+
+The 0.2.0 binaries were built without any optional feature, and the 0.2.0
+container image cannot start. Use 0.3.0.

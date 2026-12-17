@@ -3,9 +3,7 @@
 hoike treats post-quantum cryptography as a first-class configuration, not
 an experimental add-on. ML-DSA (Module-Lattice-Based Digital Signature
 Algorithm, FIPS 204) is supported at all three security levels alongside
-classical ECDSA and, since 0.3.1, RSA. This page covers the post-quantum
-side; the full algorithm table and the `[crypto]` policy profiles are on
-[Signature Algorithms and Crypto Policy](crypto-agility.md).
+traditional ECDSA.
 
 ## Supported algorithms
 
@@ -13,7 +11,6 @@ side; the full algorithm table and the `[crypto]` policy profiles are on
 |-----------|----------|----------------|---------------|-----------------|
 | ECDSA P-256 | FIPS 186-5 | ~128-bit classical | 72 B | 65 B |
 | ECDSA P-384 | FIPS 186-5 | ~192-bit classical | 104 B | 97 B |
-| ECDSA P-521, RSA PKCS#1 v1.5 / PSS | see [crypto agility](crypto-agility.md) | classical | — | — |
 | ML-DSA-44 | FIPS 204 | NIST Level 2 (~128-bit PQ) | 2,420 B | 1,312 B |
 | ML-DSA-65 | FIPS 204 | NIST Level 3 (~192-bit PQ) | 3,309 B | 1,952 B |
 | ML-DSA-87 | FIPS 204 | NIST Level 5 (~256-bit PQ) | 4,627 B | 2,592 B |
@@ -73,27 +70,18 @@ This may conflict with key management policies that restrict CA key usage
 to certificate issuance. However, for organizations with HSM-attached CA
 keys, this is often viable.
 
-**Configuration:** CA-direct signing is simply a CA with no
-`responder_cert`, whose signing key is the CA's own key. The `ResponderID`
-then names the CA key, and no certificate is embedded:
+**Configuration:**
 
-```toml
-[[ca]]
-label   = "pq-ca"
-sig_alg = "ml-dsa-65"
-# no responder_cert: CA-direct
-
-[ca.signing_key]
-type        = "pkcs11"            # the CA's own key, on its HSM
-module      = "/usr/lib64/pkcs11/vendor.so"
-token_label = "pq-ca"
-key_label   = "pq-ca-signing"
-pin_env     = "HOIKE_HSM_PIN"
+```sh
+hoike sign \
+  --ca my-ca \
+  --issuer-cert ca.crt \
+  --signer-cert ca.crt \        # Same as issuer
+  --signer-key ca.key \          # CA's own key
+  --sig-alg ml-dsa-65 \
+  --ca-direct \                  # Omit responder cert from responses
+  ...
 ```
-
-For a PKCS#11 key with no `responder_cert`, hoike binds the key's public
-half by checking the token's self-test signature against the token's public
-key object or the configured CA key.
 
 ### 2. Batching
 
@@ -116,6 +104,13 @@ population.
 
 ### 3. Delta distribution
 
+> **Not available in hoike today.** The ahu format defines delta bundles
+> and `ahu apply` materializes them, but no hoike signer generates one:
+> as of 0.3.0 every generation is a full bundle. The figures below are
+> what the format makes possible, not what a deployment gets. Size PQ
+> deployments for full-bundle transfer until delta generation ships
+> ([Delivery Status](../releases/delivery-status.md)).
+
 For a stable certificate population, most entries do not change between
 generations. Delta bundles contain only the additions, modifications, and
 removals since the base epoch.
@@ -128,7 +123,7 @@ removals since the base epoch.
 | Full bundle | ~47.7 GB | ~90.6 GB |
 | Delta (0.1% churn) | ~48 MB | ~91 MB |
 
-Delta distribution reduces bandwidth by 1000x for stable populations.
+Delta distribution would reduce bandwidth by 1000x for stable populations.
 See [ahu Bundle Format -- Delta Bundles](../architecture/ahu-format.md#delta-bundles)
 for the delta format specification.
 
@@ -164,37 +159,10 @@ FIPS 140-3 validation targeted for Q2 2027.
 | Scenario | Recommended | Rationale |
 |----------|-------------|-----------|
 | Current production, no PQ requirement | ECDSA P-256 | Smallest responses, widest compatibility |
-| CNSA 2.0 alignment | ML-DSA-87, with `[crypto] policy = "cnsa-2.0"` | The `cnsa-2.0` profile permits ML-DSA-87 only for signatures and refuses SHA-1 CertIDs (set `certid_compat = "sha256"`) |
+| CNSA 2.0 compliance | ML-DSA-65 or ML-DSA-87 | NSA CNSA 2.0 requires NIST Level 3+ |
 | Hybrid transition | ECDSA P-256 + ML-DSA-65 (dual-algorithm) | Supported via `--dual-alg` — one bundle, both algorithms |
 | PQ-only, size-constrained | ML-DSA-44 with CA-direct | Smallest PQ option |
-| Maximum security | ML-DSA-87 with CA-direct + deltas | Full PQ security with size mitigation |
-
-## Post-quantum policy profiles
-
-Two built-in [`[crypto]` profiles](../operator/configuration.md#crypto)
-restrict the signer to post-quantum algorithms (since 0.3.1):
-
-| Profile | Permits | SHA-1 CertIDs |
-|---------|---------|---------------|
-| `pqc-only` | ML-DSA-44, ML-DSA-65, ML-DSA-87; RSA and ECDSA disabled | allowed |
-| `cnsa-2.0` | ML-DSA-87 only; RSA and ECDSA disabled | refused |
-
-```toml
-[crypto]
-policy = "cnsa-2.0"
-```
-
-The policy is checked on every signing pass before a key is used, so a CA
-still configured with `sig_alg = "ecdsa-p256"` — or with the default
-`certid_compat = "dual"` under `cnsa-2.0` — fails that pass rather than
-signing. `minimum_rsa_bits` cannot re-enable RSA in either profile.
-
-**A profile restricts algorithms; it does not make a deployment CNSA 2.0
-compliant.** Compliance depends on the cryptographic module actually
-deployed, and no provider in hoike's build is a validated module. The
-policy also does not yet govern the CMS seal (P-256 or ML-DSA) or CRL
-verification, and the one-shot `hoike sign` command (used for
-dual-algorithm bundles) has no policy flag.
+| Maximum security | ML-DSA-87 with CA-direct | Full PQ security; CA-direct is the size mitigation available today (deltas are not generated yet) |
 
 ## Dual-algorithm bundles
 
@@ -208,21 +176,18 @@ hoike sign \
   --sig-alg ecdsa-p256 \
   --dual-alg ml-dsa-87 \
   --pq-signing-key ml-dsa.key \
-  --seal-key seal.p8 --seal-cert seal.crt \
   -o dual.ahu
 
 # Query with PQ preference
-hoike query --url http://localhost:2560 --cert leaf.pem --issuer ca.pem \
-  --prefer ml-dsa-87
+hoike query --url http://localhost:2560 --serial 0A1B2C \
+  --issuer-name-b64 ... --issuer-key-b64 ... --prefer ml-dsa-87
 ```
 
-The bundle index uses a discriminator field (bytes 46-47 of each 48-byte index record) to distinguish algorithm variants. Binary search with `binary_search_preferred` resolves the best match for the client's preference list. There is one classical slot: a client can choose between the classical and the ML-DSA response, but not between RSA and ECDSA.
+The bundle index uses a discriminator field (bytes 46-47 of each 48-byte index record) to distinguish algorithm variants. Binary search with `binary_search_preferred` resolves the best match for the client's preference list.
 
 ## PKCS#11 ML-DSA
 
-hoike supports ML-DSA signing via PKCS#11 HSMs using the `CKM_ML_DSA` mechanism (full-message, pure variant). Since 0.3.1 it goes through the same `pkcs11` provider as every other algorithm: the token's mechanisms are discovered when the provider opens, the key is located by `key_label` and/or `key_id`, its public half is bound by an on-token self-test signature, and `hoike check` and `hoike serve` startup probe the token and refuse to start if it cannot serve the configuration. There is no software fallback. Live nonce signing with ML-DSA works on PKCS#11 and file keys (the demo key is P-256 only for live signing).
-
-**Hardware ML-DSA is not exercised by hoike's test suite**: the CI PKCS#11 test runs against SoftHSM2 for ECDSA and RSA. The ML-DSA PKCS#11 path is exercised by the cert-revocation lab with Kryoptic (below), which is not a qualification.
+hoike supports ML-DSA signing via PKCS#11 HSMs using the `CKM_ML_DSA` mechanism (full-message, pure variant). The signer validates mechanism support at startup via `get_mechanism_list`.
 
 ```toml
 [ca.signing_key]
@@ -237,7 +202,14 @@ Build with: `cargo build --release --features pkcs11`
 
 ## ML-DSA CMS seals
 
-The ahu seal format supports both ECDSA P-256 and ML-DSA seal keys, and `ahu` verifies both. Configured seals on a hoike signer (`seal_key`, and `hoike sign --seal-key`) are P-256 software keys; ML-DSA seals are available through the library and the `ahu apply --seal-key` path. The `[crypto]` policy does not yet govern the seal algorithm.
+Bundle seals support both ECDSA and ML-DSA seal keys. The seal key type is auto-detected from the PKCS#8 file:
+
+```sh
+hoike sign --ca my-ca --crl ca.crl \
+  --signing-key ecdsa.key \
+  --seal-key ml-dsa-seal.key \
+  -o sealed.ahu
+```
 
 Seal verification dispatches on the `SignerInfo` algorithm OID. ML-DSA signs raw attribute DER (full-message mode); ECDSA uses prehash.
 

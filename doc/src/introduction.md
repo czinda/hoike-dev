@@ -15,8 +15,7 @@ infrastructure that can:
 - Serve thousands of OCSP responses per second with minimal latency
 - Support multiple CAs from a single deployment
 - Operate in air-gapped and enclave environments
-- Meet post-quantum cryptography requirements (ML-DSA) and the algorithm
-  policies of enterprise and federal PKIs (RSA, ECDSA on P-256/P-384/P-521)
+- Meet post-quantum cryptography requirements (ML-DSA)
 - Scale horizontally without sharing private keys across nodes
 
 hoike addresses all of these by splitting the problem into two distinct
@@ -38,10 +37,13 @@ signed `unknown` responses for never-issued serials when the CA's scope
 is authoritative-complete. The signer can run in a hardened enclave, an
 HSM-attached host, or an air-gapped machine.
 
-**Edge** -- receives ahu bundles (via gossip, push, or manual import) and
-serves the pre-signed responses to OCSP clients. Edge nodes are stateless
-and keyless. They load the bundle into memory and return the appropriate
-pre-signed bytes with zero cryptographic work at request time. Serving
+**Edge** -- receives ahu bundles (by a shared volume, a file transfer, or
+manual import -- distribution is the operator's choice; gossip announces
+new generations but does not carry or fetch bundles) and serves the
+pre-signed responses to OCSP clients. Edge nodes are keyless and share no
+state with each other; each keeps only its own anti-rollback record. They
+load the bundle into memory and return the appropriate pre-signed bytes
+with zero cryptographic work at request time. Serving
 nodes hot-reload the bundle directory on a poll loop (anti-rollback
 checks, atomic swap); a failed reload keeps the previous generation
 serving.
@@ -74,7 +76,7 @@ hoike is organized as a Rust workspace with six crates:
 |-------|-------------|---------|
 | `ahu` | Bundle format: read, write, verify, CMS seal verification | Apache-2.0 / MIT |
 | `hoike-core` | CertID routing, config, anti-rollback state store, seal verification on load | GPL-3.0-or-later |
-| `hoike-sign` | CRL + syncrepl adapters, OCSP response + CMS seal creation, cryptographic provider layer (software and PKCS#11), `[crypto]` policy, ML-DSA, live nonce signing, key rotation | GPL-3.0-or-later |
+| `hoike-sign` | CRL + syncrepl adapters, OCSP response + CMS seal creation, PKCS#11, ML-DSA bridge, live nonce signing, key rotation | GPL-3.0-or-later |
 | `hoike-server` | axum HTTP handlers, nonce policy dispatch, live signing, forward proxy, admin API with RBAC, React webui | GPL-3.0-or-later |
 | `hoike-gossip` | SWIM protocol (via foca) for edge fleet coordination | GPL-3.0-or-later |
 | `hoike-cli` | CLI entry points for `hoike` and `ahu` binaries | GPL-3.0-or-later |
@@ -102,14 +104,7 @@ hoike implements or targets these RFCs:
   rustc 1.88 for foca; CI and development pin 1.97)
 - **HTTP server**: axum 0.8 on tokio
 - **Cryptography**: RustCrypto (`der`, `x509-cert`, `x509-ocsp`, `cms`)
-  and a cryptographic provider layer whose software provider is built on
-  `aws-lc-rs`
-- **Signature algorithms**: ECDSA P-256 (default), P-384 and P-521; RSA
-  PKCS#1 v1.5 and RSASSA-PSS (2048–8192 bits); ML-DSA-44/65/87 -- on file
-  keys and PKCS#11 keys, restricted by an optional `[crypto]` policy
-  profile
-- **HSM**: PKCS#11 via `cryptoki`. Tested in CI against SoftHSM2 (ECDSA and
-  RSA); vendor HSMs and hardware ML-DSA are not yet qualified
+- **HSM**: PKCS#11 via `cryptoki` (Luna, Entrust, Utimaco, FutureX, Kryoptic)
 - **Post-quantum**: ML-DSA-44/65/87 via `ml-dsa`
 - **Serialization**: ciborium (CBOR)
 - **Memory mapping**: memmap2
@@ -117,31 +112,38 @@ hoike implements or targets these RFCs:
 
 ## Current release
 
-The current version is **0.3.1** (the `main` branch); the most recent
-published release is **v0.3.0**. Since 0.2.0, hoike has gained:
+The current release is **0.3.0** (2026-12-16). It publishes four binary
+archives and a container image (`ghcr.io/czinda/hoike:0.3.0`), all built with
+the full management plane: admin TLS, Prometheus metrics, PKCS#11, the 389 DS
+source and the embedded web UI. Alongside the software it ships what an
+operator needs to run it:
 
-- **Cryptographic agility** (0.3.1) -- RSA and larger-curve OCSP signing on
-  file and PKCS#11 keys, live nonce signing for every algorithm, a
-  `[crypto]` policy (`compatibility`, `enterprise`, `high-assurance`,
-  `cnsa-1.0`, `pqc-only`, `cnsa-2.0`), and PKCS#11 token probing in
-  `hoike check` and at startup. See
-  [Signature Algorithms and Crypto Policy](./compliance/crypto-agility.html).
-- **Shipped artifacts with the management plane** -- release archives and
-  the container image are built with `tls,metrics,pkcs11,dogtag-sync,embed-webui`;
-  `hoike --version` and `ahu --version`; licence texts and third-party
-  notices in the archives and image (0.3.1).
-- **Reference packaging** -- hardened systemd units for edge, signer and
-  combined, an RPM spec, a two-tier compose example, Prometheus alerting
-  rules with promtool tests, and a Grafana dashboard. See
-  [Deployment and Packaging](./operator/deployment.html).
-- **An operations runbook** -- topologies, the signer outage budget, first
-  start, alert response, backup and restore, upgrade and rotation. See the
-  [Operations Runbook](./operator/operations.html).
-- **Operability** -- a per-generation `bundle_id`, `hoike query --cert
-  --issuer`, routing-collision metrics, and clearer `hoike check` output.
+- an [Operations Runbook](./operator/operations.md) -- outage budget,
+  backup and restore, upgrade, failure triage, capacity figures;
+- [Deployment Packaging](./operator/deployment.md) -- hardened systemd
+  units, an RPM spec, a two-tier compose example and the container image;
+- [Monitoring and Alerting](./operator/monitoring.md) -- 17 Prometheus
+  alerts with unit tests and a Grafana dashboard.
 
-The [Release Notes](./reference/changelog.html) list every change and the
-known issues of each release.
+See the [Release Notes](./releases/release-notes.md) for what changed and
+[Release Artifacts](./releases/artifacts.md) for which download runs on
+which host.
+
+**0.3.1 is merged and not yet tagged.** It adds RSA, P-384 and P-521 OCSP
+signing on file keys and HSMs, live nonce signing for every algorithm, a
+`[crypto]` policy, and a PKCS#11 token probe in `hoike check`. Until it is
+released, pages mark those features as 0.3.1; the rest of this
+documentation, and every download, is 0.3.0. See
+[Signature Algorithms and Crypto Policy](./operator/crypto-policy.md).
+
+## What is and is not built
+
+This documentation describes what runs today. The design also describes
+things that are **not** implemented -- delta generation, gossip
+pull-on-announce, signer election, CRL retrieval over HTTP -- and nothing
+here has been qualified against production 389 DS, a hardware HSM, or
+OCSP clients other than OpenSSL. [Delivery Status](./releases/delivery-status.md)
+keeps the honest ledger.
 
 ## What's next
 

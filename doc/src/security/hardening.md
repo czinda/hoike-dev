@@ -10,12 +10,13 @@ An edge node holds no signing keys, so compromising one cannot produce a false `
 
 | Control | Setting |
 |---------|---------|
-| Use a build with the management plane | The published 0.3.0 archives and image are built with `tls,metrics,pkcs11,dogtag-sync,embed-webui`. Every crate defaults to *no* features, so a plain `cargo build` produces a responder with no TLS, no metrics, no HSM, and no web UI; build your own with the same feature list. A configured feature the binary lacks (`admin_tls`, `metrics_tls`, `metrics_listen`) is a startup error, never a silent fallback |
-| Enable HSM signing | `--features pkcs11` on a `-gnu` build; production signing keys must not be files. The static musl archive cannot load a PKCS#11 module |
-| Reproducible dependency set | `--locked`; `Cargo.lock` is committed and audited with `cargo audit` in CI |
-| Supply-chain gate | `cargo-deny` (`deny.toml`) in CI checks licences, bans a second TLS stack (`openssl`, `openssl-sys`, `native-tls`), and checks source provenance; `cargo audit` runs on every pull request. Since 0.3.0 the audit gate actually runs — earlier CI never reached it |
-| Release profile | `[profile.release]` uses thin LTO, one codegen unit, symbol stripping, and `panic = "abort"`, so a panicking signer crashes cleanly rather than unwinding while holding the writer lock |
-| Licence notices | 0.3.1 packaging adds `LICENSE`, `LICENSE-APACHE`, `LICENSE-MIT` and `THIRD-PARTY-LICENSES.md` (the notices of every statically linked crate and embedded npm package) to the archives, and the same texts to the image under `/usr/share/doc/hoike/`. The published 0.3.0 artifacts carry none; keep the texts (from the source tree) with any redistributed binary |
+| Use a release artifact, verified | Every 0.3.0 archive and the container image are built with the shipped feature set (`tls,metrics,pkcs11,dogtag-sync,embed-webui`). Verify the `.sha256`; pin the image by digest. Choose the artifact per host — see [Release Artifacts](../releases/artifacts.md) |
+| Or build the shipped feature set yourself | `cargo build --release --locked --features tls,metrics,pkcs11,dogtag-sync,embed-webui`. Every crate defaults to **no** optional features: a plain `cargo build` has no TLS, no metrics and no HSM support |
+| TLS support present | `--features tls` — a binary built without it cannot terminate TLS on any listener, and refuses a configuration that asks it to |
+| HSM signing present | `--features pkcs11`; production signing keys must not be files. The static musl archive cannot load a PKCS#11 module |
+| No silent feature gaps | `hoike check` refuses a configuration the binary cannot honour (`admin_tls` without `tls`, `metrics_listen` without `metrics`). Run it with the binary you will deploy |
+| Reproducible, audited dependency set | `--locked`; `Cargo.lock` is committed. CI gates every pull request on `cargo audit` (advisories, yanked crates) and `cargo deny` (licences, a ban on a second TLS stack, source provenance) |
+| Crash cleanly | The release profile sets `panic = "abort"`, so a panicking signer exits rather than unwinding while it holds the state writer lock |
 | Do not ship demo paths | `hoike sign --demo-key` and `signing_key.type = "demo"` exist for tutorials; refuse configurations that use them in production review |
 
 ## Signer tier
@@ -23,25 +24,25 @@ An edge node holds no signing keys, so compromising one cannot produce a false `
 | Control | Setting |
 |---------|---------|
 | Keys in an HSM | `signing_key = { type = "pkcs11", module = "...", token_label = "...", key_label = "...", pin_env = "HOIKE_HSM_PIN" }`. Production file and PKCS#11 signing keys now require a complete `seal_key` + `seal_cert` pair, with seal/OCSP key separation enforced (a configuration reusing the OCSP key for sealing is rejected); demo signing remains available for testing and generates a distinct ephemeral seal pair |
-| PIN never in the config file | Use `pin_env`. An inline `pin` works but logs a warning. The server never prompts — with neither set, the signing pass fails |
-| HSM key bound and probed | `hoike check` and `hoike serve` startup open the token, locate the key by `key_label`/`key_id` (ambiguity refused), verify an on-token self-test signature, apply `[crypto]` policy, and confirm `responder_cert` certifies the key. There is no software fallback. See [Signer Mode](../operator/signer.md#pkcs11--hsm-support) |
-| Algorithm policy | `[crypto] policy` restricts the algorithms the signer will use (`enterprise`, `high-assurance`, `cnsa-1.0`, `pqc-only`, `cnsa-2.0`), enforced on every signing pass. A profile restricts algorithms; it does not make a deployment CNSA or FIPS compliant. See [Signature Algorithms and Crypto Policy](../compliance/crypto-agility.md) |
-| Mode really is `signer` | An unrecognised `server.mode` is accepted and runs serving-only (known issue C17); confirm the `Mode:` line of `hoike check` |
+| PIN never in the config file | Use `pin_env`, or omit both `pin` and `pin_env` to be prompted interactively at startup |
 | Separate seal key | `seal_key` and `seal_cert`, configured as a pair and required for production signing keys; separation from the OCSP signing key is enforced, and the pair is proven with a real CMS preflight seal on every load and signing pass |
-| Authenticated sources | CRL: `issuer_cert` required. Directory: `tls = "ldaps"` or `"starttls"`, `ca_cert`, `bind_password_env`. **`tls` defaults to `"none"`, which sends the bind password in cleartext** — set it explicitly |
+| Authenticated sources | CRL: `issuer_cert` required. Directory: `tls = "ldaps"` or `"starttls"`, `ca_cert`, `bind_password_env` |
 | Delegated responder certificate | `responder_cert` with the `id-kp-OCSPSigning` EKU, short lifetime, and `key_rotation` configured so expiry is caught early |
-| No inbound OCSP on the signer | `mode = "signer"`; edges serve, the signer only produces |
-| State directory | Local filesystem with tested `fsync`/`rename` semantics; not NFS. One signer process per directory. Backed up as a unit |
+| No public OCSP on the signer | A signer still answers OCSP on `server.listen` (edges relay nonce-bearing requests to it). Bind it to loopback or the fleet network and firewall it from relying parties; edges face clients |
+| One signer per CA | There is no signer election or fencing. Two signers producing for one scope fork the chain, and edges reject one of them. Standby failover is a deliberate manual act |
+| Revocation source is a local file or an authenticated directory | hoike does not fetch CRLs over the network; whatever fetches the CRL for you is part of your trust path — verify what it writes, and rename it into place atomically |
+| State directory | Local filesystem with tested `fsync`/`rename` semantics; not NFS, never shared between hosts. One writer process per directory. Its own path, not nested with `bundle_dir`. Backed up and restored as a unit — see the [Operations Runbook](../operator/operations.md#8-backup-and-restore) |
 
 ## Edge tier
 
 | Control | Setting |
 |---------|---------|
 | Seal trust policy configured | `storage.seal_signer_pins` or `storage.seal_trust_anchors`, plus `seal_authorizations` where one signer must not seal another CA's bundle. See [Seal Trust Policy](../operator/seal-trust.md). Admission is fail-closed: without configured trust, bundles are rejected; only an explicit `storage.allow_unauthenticated_bundles = true` (with no other trust configured) permits structure-only demo admission |
-| Anti-rollback state persisted | `storage.state_db` on durable local storage; never delete high-water marks to "fix" a load failure |
+| Anti-rollback state persisted | `storage.state_db` on durable local storage, one directory per edge; never delete high-water marks or `.writer.lock` to "fix" a load failure |
 | Read-only bundle mount | Mount `bundle_dir` read-only into the container; the edge never writes there |
 | Gossip authenticated | `gossip.identity_key` on every node, `gossip.peer_identities` listing every peer by name; an empty map is permissive mode and is not equivalent to authenticated operation |
-| Gossip bound to the fleet network | `gossip.bind` on an internal interface; gossip carries no status data but does carry generation announcements |
+| Gossip bound to the fleet network | `gossip.bind` on an internal interface; gossip carries no status data and no bundles, only signed generation announcements. It is not encrypted, and SWIM liveness traffic is not authenticated |
+| Bundle distribution authenticated end to end | Whatever carries bundles from signer to edge (volume, copy job, media) is untrusted by design: the edge authenticates the seal and enforces the epoch chain on every load |
 | Live signing impossible | `nonce_policy = "live"` on an edge is a startup error; keep it that way |
 
 ## Management plane
@@ -52,7 +53,7 @@ An edge node holds no signing keys, so compromising one cannot produce a false `
 | TLS on the admin listener | `server.admin_tls = { cert, key }` |
 | Mutual TLS | `server.admin_tls.client_ca` |
 | Metrics private | `server.metrics_listen = "127.0.0.1:9184"` or behind `metrics_tls`; the endpoint is unauthenticated |
-| Serials query bounds | Built in since 0.3.0: `?ca=` capped at 256 bytes, cursor/`since`/serial at 1 KiB, checked before logging or decoding |
+| Alerts deployed | The shipped [alert rules](../operator/monitoring.md) — rollback and fork rejections above all — routed to someone who will act |
 | Operators | Named accounts in `server.admin.operators`, one per person, least role that does the job; `viewer` for dashboards |
 | Session lifetime | `session_ttl_secs` at 900 or less for administrator-heavy nodes (default 3600) |
 | Web UI | Omit `server.webui` on nodes where no one will use it; the API still works |
@@ -63,12 +64,11 @@ Known gaps in this release, tracked for the next: per-account lockout, password 
 
 | Control | Setting |
 |---------|---------|
-| Non-root | The container image runs as `nonroot:nonroot`, **uid 65532** — every volume it writes (the state directory above all) must be owned by that uid; the bundle volume can stay read-only. On a host, the dedicated `hoike` system user the shipped sysusers fragment creates |
-| Hardened systemd units | The shipped `hoike-edge`, `hoike-signer` and `hoike-combined` units use an empty capability bounding set, the `Protect*` / `Restrict*` set, a `@system-service` syscall filter, and `PrivateUsers=` on the edge. `systemd-analyze security` scores them **1.1** (edge) and **1.5** (signer, combined); CI fails a change that loosens them past the threshold. The signer is looser only where its job requires: it writes bundles, may open an HSM device (no `PrivateDevices=`), and runs `rotation_command` in its sandbox. See [Deployment and Packaging](../operator/deployment.md) |
-| Readiness | hoike does not implement `sd_notify` — the units are `Type=exec`, so "active" means the binary started, not that it is serving. Use `hoike check` as the readiness signal |
-| Ports below 1024 | Need `CAP_NET_BIND_SERVICE` back in the bounding and ambient sets; prefer a high port (2560) with a redirect |
+| Non-root | The container image runs as `nonroot` (uid 65532) on a distroless base with no shell; on a host, a dedicated `hoike` system user created by the shipped sysusers fragment |
+| Sandboxed service | Use the shipped systemd units ([Deployment Packaging](../operator/deployment.md)): empty capability bounding set, `NoNewPrivileges`, `ProtectSystem=strict`, a `@system-service` syscall filter, `MemoryDenyWriteExecute`. `systemd-analyze security` scores them 1.1 (edge) and 1.5 (signer, combined); CI enforces a threshold |
+| Tested image | The published image is run end to end and its OS packages scanned for high and critical vulnerabilities before it is pushed. Pin by digest, and do not use the `0.2.0` tag |
 | File permissions | `hoike.toml` 0640 (it contains password hashes); keys 0600; `bundle_dir` read-only for the edge user |
-| Secrets | Environment variables (`pin_env`, `bind_password_env`) injected by the platform's secret mechanism, never on the command line |
+| Secrets | Environment variables (`pin_env`, `bind_password_env`, `mirror_dsn_env`) injected by the platform's secret mechanism or the unit's `EnvironmentFile`, never on the command line |
 | Time | chrony or the platform equivalent; response validity windows and anti-rollback continuity depend on host time |
 | Logging | Forward stdout to journald or the platform collector; add `audit=info` to any custom `RUST_LOG`. See [Audit Logging](audit-logging.md) |
 | FIPS mode | Determined by the host kernel (`/proc/sys/crypto/fips_enabled`); hoike's own crypto does not yet run inside the operating system's validated module — see [FIPS 140-3 Status](../compliance/fips.md) |
@@ -76,25 +76,21 @@ Known gaps in this release, tracked for the next: per-account lockout, password 
 
 ## OpenShift and Kubernetes
 
-- Run under the `restricted-v2` SCC; hoike needs no capabilities, no host paths, and no privilege escalation. The published image is `linux/amd64` only and runs as uid 65532; under an arbitrary-UID SCC make sure the state volume is group-writable for the assigned UID.
+- Run under the `restricted-v2` SCC; hoike needs no capabilities, no host paths, and no privilege escalation.
 - Mount `hoike.toml` and TLS material from Secrets; bundles from a ConfigMap, PVC, or an init container that fetches from the signer, mounted `readOnly: true`.
 - Give the state directory a PVC with `ReadWriteOnce`; never share it between replicas.
 - Expose only the OCSP port through the Route or Service; keep the admin port ClusterIP-only and reach it through `oc port-forward` or a management ingress with mTLS.
 
 ## Air-gapped enclaves
 
-The same binary and configuration apply. Disable gossip (`gossip.enabled = false`), configure no admin or metrics listener, install bundles from media with `hoike import`, and rely on the seal trust policy to verify what was imported. The anti-rollback chain still enforces monotonic epochs across imports. The whole offline path is exercised in CI by `scripts/enclave-smoke.sh`. See [Air-Gap Deployments](../operator/air-gap.md).
-
-For day-to-day procedure — publishing generations, backup and restore, alert response, rotation ordering — see the [Operations Runbook](../operator/operations.md).
+The same binary and configuration apply. Disable gossip (`gossip.enabled = false`), configure no admin or metrics listener, and install bundles from media with `hoike import`, which authenticates the seal under the configured trust policy before anything is committed. The anti-rollback chain still enforces monotonic epochs across imports, so a replayed older bundle is refused. Only the bundle and the seal certificate cross the gap. The whole path is exercised in CI; see [Air-Gap Deployments](../operator/air-gap.md).
 
 ## Review checklist
 
-- [ ] Binary built with the shipped feature set (at least `tls`, and `pkcs11` on HSM signers — a `-gnu` build, not musl); `hoike --version` recorded
-- [ ] `hoike check` reports the intended `Mode:`
+- [ ] Release artifact checksum verified, or source build with the shipped feature set; `hoike --version` recorded
+- [ ] Binary built with `tls` (and `pkcs11` on signers)
 - [ ] Every signer key in an HSM; no `type = "file"` or `"demo"` keys
-- [ ] `issuer_cert` set for every CRL source; `tls = "ldaps"` or `"starttls"` set explicitly for every directory source
-- [ ] `[crypto] policy` chosen deliberately; `certid_compat = "sha256"` where the profile refuses SHA-1 CertIDs
-- [ ] Shipped systemd units (or equivalent confinement) in use; container state volume owned by uid 65532
+- [ ] `issuer_cert` set for every CRL source; LDAPS or StartTLS for every directory source
 - [ ] Seal trust policy configured on every edge; `ahu verify` is not a substitute
 - [ ] `identity_key` and a complete `peer_identities` map on every gossiping node
 - [ ] `admin_listen` set, `admin_tls` set, `client_ca` set
@@ -102,3 +98,6 @@ For day-to-day procedure — publishing generations, backup and restore, alert r
 - [ ] One named operator per person; roles reviewed
 - [ ] `hoike check --config` clean, with warnings explained in writing
 - [ ] Logs forwarded; `rollback` and `fork` audit events alerting
+- [ ] Shipped Prometheus rules loaded, thresholds retuned to the deployment's outage budget
+- [ ] State directory backup and restore rehearsed as one unit
+- [ ] Service runs under the shipped hardened unit or an equivalent sandbox

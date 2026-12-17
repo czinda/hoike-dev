@@ -1,34 +1,29 @@
 # FIPS 140-3 Status
 
-**hoike (0.3.0, and 0.3.1 on `main`) does not run inside a validated cryptographic module.** Products are not themselves FIPS validated — cryptographic modules are — so the accurate claim for any release of hoike is whether it *uses* validated modules for every approved operation. Today it does not, except where signing is delegated to a validated HSM. This page states exactly where each cryptographic operation executes today, what the target architecture is, and what a deployment can and cannot claim in the meantime.
+**hoike 0.3.0 does not run inside a validated cryptographic module.** Products are not themselves FIPS validated — cryptographic modules are — so the accurate claim for any release of hoike is whether it *uses* validated modules for every approved operation. Today it does not, except where signing is delegated to a validated HSM. This page states exactly where each cryptographic operation executes today, what the target architecture is, and what a deployment can and cannot claim in the meantime.
 
 ## Current status
 
 | Operation | Implementation | Inside a validated module? |
 |-----------|----------------|----------------------------|
 | OCSP response signing, ECDSA P-256 | RustCrypto `p256` / `ecdsa` | No |
-| OCSP response signing, ECDSA P-384/P-521, RSA PKCS#1 v1.5, RSASSA-PSS (0.3.1) | `aws-lc-rs` (non-FIPS build) | No |
 | OCSP response signing, ML-DSA | RustCrypto `ml-dsa` | No |
-| Signing through an HSM | PKCS#11 via `cryptoki` (`--features pkcs11`), any `sig_alg` since 0.3.1 | Yes, when the HSM is validated and the mechanism is in its validated boundary |
+| Signing through an HSM | PKCS#11 via `cryptoki` (`--features pkcs11`) | Yes, when the HSM is validated and the algorithm is in its validated boundary |
 | SHA-256 (CertID, bundle index, seal) | RustCrypto `sha2` | No |
 | ahu CMS seal | RustCrypto `cms` + `p256` / `ml-dsa` | No |
-| OCSP response and CRL signature verification | RustCrypto `ml-dsa`; `aws-lc-rs` for all classical algorithms (non-FIPS build) | No |
+| CRL signature verification | RustCrypto `p256`, `ml-dsa`; `aws-lc-rs` for RSA (non-FIPS build) | No |
 | Gossip broadcast signatures | `ed25519-dalek` | No |
 | Admin password hashing | `bcrypt` | No — bcrypt is not an approved algorithm |
 | Session tokens | `rand` | No |
 | TLS on management listeners and outbound channels | rustls with `aws-lc-rs` provider (non-FIPS build) | No |
 
-Enabling `aws-lc-rs`'s FIPS feature would move only the rows `aws-lc-rs` serves (TLS, classical verification, and RSA/P-384/P-521 signing). It is not the fix.
+Enabling `aws-lc-rs`'s FIPS feature would move only the TLS and RSA-verification rows. It is not the fix.
 
-Since 0.3.1 every signing and verification call goes through one crypto provider layer (`hoike_sign::crypto`), which has a reporting hook for FIPS status. It always reports *not validated*: there is no approved-mode detection and no fail-closed switch yet.
-
-### `[crypto]` policy is not FIPS mode
-
-0.3.1 adds a `[crypto]` section with built-in profiles (`compatibility`, `enterprise`, `high-assurance`, `cnsa-1.0`, `pqc-only`, `cnsa-2.0`) that restrict which algorithms the signer will use. **A profile restricts algorithms; it does not make a deployment CNSA or FIPS 140-3 compliant**, and no provider in this build is a validated module. Selecting `high-assurance` or `cnsa-1.0` is a policy statement about algorithms, not a claim about the module that executes them. See [Signature Algorithms and Crypto Policy](crypto-agility.md).
+> **0.3.1 (merged to `main`, not yet tagged)** adds RSA and P-384/P-521 signing through AWS-LC (the non-FIPS build) and a `[crypto]` policy with profiles named `cnsa-1.0` and `cnsa-2.0`. A profile restricts which algorithms a signer will use; it does **not** make a deployment CNSA or FIPS 140-3 compliant, and no provider in that build is a validated module. Nothing in the table above changes status. See [Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
 
 ## What a deployment can claim today
 
-- **Signing keys held in a validated HSM, signatures produced by the HSM.** With `signing_key.type = "pkcs11"` the OCSP signature itself is generated inside the HSM's boundary — hoike never falls back to a software key. Whether the digest is computed by the HSM depends on the mechanism the token offers: hoike prefers combined hash-and-sign mechanisms (`CKM_ECDSA_SHA384`, `CKM_SHA256_RSA_PKCS_PSS`, …) and otherwise uses the raw mechanism over a digest computed in software. `hoike check` reports which mechanism each CA uses; where it is a raw mechanism this is a partial claim, and should be stated that way. hoike's PKCS#11 path is tested against SoftHSM2 only; vendor HSMs are not qualified by the project's tests.
+- **Signing keys held in a validated HSM, signatures produced by the HSM.** With `signing_key.type = "pkcs11"` the OCSP signature itself is generated inside the HSM's validated boundary. The digest over the response (`SHA-256`) is still computed in software before the mechanism call, so this is a partial claim; state it that way. Of the published 0.3.0 artifacts, the two glibc archives and the container image can load a PKCS#11 module; the static musl archive cannot (`Dynamic loading not supported`) — see [Release Artifacts](../releases/artifacts.md).
 - **No claim** for software keys, the seal, gossip, admin authentication, or TLS.
 
 ## Target architecture

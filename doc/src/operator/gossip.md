@@ -1,16 +1,18 @@
 # Gossip Configuration
 
-hoike uses the [SWIM protocol](https://www.cs.cornell.edu/projects/Quicksilver/public_pdfs/SWIM.pdf) (implemented via the `foca` crate) for lightweight, decentralized coordination across edge nodes. Gossip is a **notification channel** — it never carries OCSP response data and is never authoritative.
+hoike uses the [SWIM protocol](https://www.cs.cornell.edu/projects/Quicksilver/public_pdfs/SWIM.pdf) (implemented via the `foca` crate) for lightweight, decentralized coordination across a fleet. Gossip is a **notification channel** — it never carries OCSP response data and is never authoritative.
+
+> **Gossip does not distribute bundles.** Receiving a generation announcement records it in the fleet view and does nothing else: no fetch, no verify, no swap. Automatic pull-on-announce is described in the design document and is **not implemented**. Bundles reach edges by whatever transport you set up — see [Edge Mode](./edge.md#bundle-acquisition). Nothing in the serving path depends on gossip, so a gossip alert is informational.
 
 ## What Gossip Provides
 
-Gossip serves three purposes in a hoike deployment:
+Gossip provides three things in a hoike deployment:
 
 | Function | Description |
 |----------|-------------|
-| **Membership** | Automatic discovery and failure detection of edge nodes in the fleet |
-| **Generation announcements** | Signer broadcasts when a new bundle generation is available; edges pull the bundle on receipt |
-| **Urgent revocation notices** | Immediate notification when an off-cycle delta bundle is produced due to a revocation event |
+| **Membership** | Automatic discovery and failure detection of the nodes in the fleet |
+| **Generation announcements** | A signer broadcasts each new generation (scope, epoch, manifest digest, originating node). Receivers fold it into a per-node generation table, so you can see which nodes are behind. |
+| **Urgent revocation notices** | A broadcast when the signer produces an off-cycle bundle for a newly seen revocation. (The off-cycle bundle is a full generation; delta production is not implemented.) |
 
 ```mermaid
 sequenceDiagram
@@ -20,12 +22,20 @@ sequenceDiagram
     participant E3 as Edge-03
 
     S->>E1: Generation announcement (epoch 42)
-    E1->>S: Pull bundle (epoch 42)
     E1-->>E2: Gossip: new generation 42
     E1-->>E3: Gossip: new generation 42
-    E2->>S: Pull bundle (epoch 42)
-    E3->>S: Pull bundle (epoch 42)
+    Note over E1,E3: each node records "signer is at epoch 42"
+    Note over S,E3: the bundle itself travels by your own transport
 ```
+
+## Fleet view
+
+The generation table is what gossip is for today. `GET /api/admin/gossip`
+returns the SWIM members and, per node and scope, the epoch it last announced,
+how many epochs behind the newest known generation it is (`epochs_behind`) and
+how long ago it was last heard from. The web UI's Gossip page renders the same
+data with colour-coding. `hoike_gossip_members{state}` exports the membership
+census to Prometheus.
 
 ## Configuration
 
@@ -116,7 +126,7 @@ Mixed fleets stay interoperable at the frame level during the rollout (a one-byt
 
 - **SWIM liveness is not authenticated.** Pings, indirect probes, and membership updates travel unsigned; only generation and urgent-revocation broadcasts are signed.
 - **Gossip carries broadcasts only** — no bundle bytes and no confidentiality. Nothing on the gossip channel is encrypted.
-- **Announcements are hints, not data.** They now carry the bundle **manifest digest** (not just the index digest), so metadata-only generation changes are distinguishable. Every pulled bundle is still verified independently via its CMS seal and anti-rollback checks.
+- **Announcements are hints, not data.** They carry the bundle **manifest digest** (not just the index digest), so metadata-only generation changes are distinguishable. Every bundle an edge loads is still verified independently via its CMS seal and anti-rollback checks, however it arrived.
 
 ## Node Name
 
@@ -132,18 +142,18 @@ SWIM detects failed nodes through a three-phase protocol:
 2. **Ping-req**: If the ping times out, `k` other members are asked to ping the suspect on behalf of the requester (indirect probe).
 3. **Suspect → Confirm**: If indirect probes also fail, the node is marked suspect. After a timeout, it is declared failed and removed from the membership list.
 
-Failed nodes stop receiving generation announcements and urgent revocation notices. When they recover, they rejoin via their configured seeds and pull the current bundle.
+Failed nodes stop receiving generation announcements and urgent revocation notices. When they recover, they rejoin via their configured seeds. A node's serving is unaffected either way: it keeps answering from the bundle it has, and picks up new generations from its bundle directory.
 
 ## Security Model
 
-> **Gossip is never authoritative.** It is a hint channel that triggers bundle pulls. All trust decisions are made by verifying the bundle itself.
+> **Gossip is never authoritative.** It is a hint channel for fleet visibility. All trust decisions are made by verifying the bundle itself.
 
 The security boundaries are:
 
 - **Generation announcements and urgent-revocation broadcasts are signed** with the sender's `identity_key`. With `auth_mode = "required"` (the default), unsigned or incorrectly signed broadcasts are dropped before re-propagation. SWIM liveness traffic (pings/acks) is not authenticated.
 - **Bundle validity is verified independently** via CMS seal and epoch chain — not via gossip trust. A gossip announcement only says "a new generation exists"; the edge independently verifies every bundle it loads.
-- **A compromised gossip node cannot inject bad responses.** The worst it can do is trigger unnecessary pull attempts. The pulled bundle must still pass CMS seal verification and anti-rollback checks.
-- **Gossip cannot suppress bundles.** Edges also poll on a schedule, so even if gossip is disrupted, bundles are eventually loaded.
+- **A compromised gossip node cannot inject bad responses.** Gossip carries no bundle bytes and triggers no load. The worst a compromised member can do is misreport the fleet view.
+- **Gossip cannot suppress bundles.** Edges poll their bundle directory on a schedule regardless of gossip, so disrupting it delays nothing.
 
 ## Network Requirements
 
@@ -154,7 +164,7 @@ Firewall rules must allow:
 - **Inbound UDP** on the gossip port from all mesh members
 - **Outbound UDP** to all mesh members on their gossip port
 
-In environments with strict firewall policies, you may need to allowlist the gossip port between all edge nodes and the signer. If UDP is blocked entirely, disable gossip and use [air-gap mode](./air-gap.md) or scheduled bundle fetching.
+In environments with strict firewall policies, you may need to allowlist the gossip port between all edge nodes and the signer. If UDP is blocked entirely, disable gossip — you lose the fleet view and nothing else.
 
 ## Disabling Gossip
 

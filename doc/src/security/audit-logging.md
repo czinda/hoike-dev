@@ -1,27 +1,42 @@
 # Audit Logging
 
-hoike emits a structured audit log on a dedicated `tracing` target named `audit`. Every event is a single structured record with an `event` field and a small set of typed fields; key on `event`, not on the accompanying message text. Most events are logged at `INFO`; the ones that signal something an operator should look at (`routing_collision`, `completeness_downgraded`, `pkcs11_session_recovered`, an unauthenticated demo `bundle_admission`) are logged at `WARN`. The `audit` target is always compiled in, whatever feature flags the binary was built with.
+hoike emits a structured audit log on a dedicated `tracing` target named `audit`. Every event is a single structured record at `INFO` or `WARN` level with an `event` field and a small set of typed fields. Some carry a short human-readable message as well; parsers should key on `event` and the fields and ignore the message. The audit target is always compiled in, whatever features the binary was built with.
 
 > **Filter caveat.** Audit events pass through the same `RUST_LOG` filter as everything else. The default filter is `info,tower_http=debug`, which includes them. If you tighten logging (for example `RUST_LOG=warn`), add an explicit directive so audit is never silenced: `RUST_LOG=warn,audit=info`.
 
 ## Event catalog
 
-| `event` | Emitted by | Fields | Meaning |
-|---------|-----------|--------|---------|
-| `request_rejected` | edge, OCSP handler | `reason`, `serial` | An OCSP request was refused. Today the only reason is `unauthorized` (request for a CertID under a scope the node is not authorized to serve). |
-| `bundle_load_failed` | edge, signer, CLI | `trigger`, `reason`, `ca` (when known) | A bundle was rejected at load. `trigger` is one of `initial_load`, `scheduled_reload`, `admin_reload`, `on_demand_reload`, `on_demand_all_reload`. |
-| `signer_generation` | signer | `ca`, `trigger`, `epoch`, `bundle_id`, `entry_count` (`new_revocations` on `urgent`) | A new generation was produced and published. `trigger` is `scheduled`, `on_demand`, `on_demand_all`, or `urgent`. `urgent` marks an off-cycle urgent-revocation pass — a bundle produced shortly after a newly detected revocation (the urgent poll runs every 300 seconds) — as opposed to a scheduled batch pass. `bundle_id` (since 0.3.0) is the generation's UUIDv7 identity. |
-| `signer_generation_failed` | signer | `ca` (when known), `trigger`, `error` | Production failed; the previous generation stays in service. Includes `[crypto]` policy refusals, a key type that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key. |
-| `completeness_downgraded` | signer (`WARN`) | `ca`, `bound_secs`, `age_secs` | A generation that would have claimed `authoritative-complete` was downgraded to `partial` because the timestamp feed's delete view was older than its `reconcile_secs` bound. Also counted in `hoike_completeness_downgrades_total`. |
-| `bundle_admission` | any node (`WARN`) | `trust`, `producer` | A bundle was admitted with `trust = "unauthenticated_demo"` — structure-only demo admission under `allow_unauthenticated_bundles`. Should never appear in production. |
-| `bundle_install` | `hoike import` | `ca`, `producer`, `bundle_id`, `epoch`, `signer`, `destination` | An authenticated installation is starting; `signer` is the SHA-256 fingerprint of the seal signer certificate. |
-| `bundle_install_committed` | `hoike import` | `ca`, `epoch`, `bundle_id` | The installation committed: the state descriptor names the new generation. |
-| `bundle_install_publication_warning` | `hoike import` | `ca` | The installation committed, but publishing the convenience bundle path failed; retrying the identical import repairs it. |
-| `routing_collision` | edge, OCSP handler (`WARN`) | `scopes`, `serial`, `ca` | More than one configured scope holds an entry for the requested serial under the same issuer hashes; the response came from `ca`, the first by configuration order. Also counted in `hoike_routing_collisions_total{ca}` and `hoike_routing_collision_scopes{ca}`. See [Multi-CA Routing](../operator/multi-ca.md#routing-collisions). |
-| `serials_query` | signer, admin API | `ca`, `kind`, `operator` (`serial` on point lookups) | A [serials query route](admin-api.md#serials-query-routes) was called. `kind` is `enumerate`, `point`, or `changes`. Logged after the parameter-length bounds are checked, so an over-long parameter never reaches the log. |
-| `pkcs11_provider_opened` | signer | `module`, `slot`, `token_label`, `signing_mechanisms`, `session_pool_size` | A PKCS#11 module was loaded and the PIN proven. |
-| `pkcs11_key_loaded` | signer | `token`, `key`, `key_algorithm`, `signature_algorithm`, `mechanism` | A token key was located and passed the public-key self-test. |
-| `pkcs11_session_recovered` | signer (`WARN`) | `token`, `key`, `error` | A lost PKCS#11 session or stale key handle was discarded and the signature retried once on a fresh session. Repeated occurrences point at the token or its network path. |
+Eleven events, as of 0.3.0.
+
+### Bundle production (signer, combined)
+
+| `event` | Level | Fields | Meaning |
+|---------|-------|--------|---------|
+| `signer_generation` | info | `ca`, `trigger`, `epoch`, `bundle_id`, `entry_count`; `new_revocations` on urgent passes | A new generation was produced and published. `trigger` is `scheduled`, `on_demand`, `on_demand_all`, or `urgent`. `urgent` marks an off-cycle pass produced shortly after a newly detected revocation (the urgent poll runs every 300 seconds). |
+| `signer_generation_failed` | info | `ca` (when known), `trigger`, `error` | Production failed; the previous generation stays in service. |
+| `completeness_downgraded` | warn | `ca`, `bound_secs`, `age_secs` | A generation that claimed `authoritative-complete` was produced as `partial` because the timestamp feed's delete view was older than `reconcile_secs`. Also counted in `hoike_completeness_downgrades_total`. |
+
+### Bundle admission and installation (every node)
+
+| `event` | Level | Fields | Meaning |
+|---------|-------|--------|---------|
+| `bundle_load_failed` | info | `trigger`, `reason`, `error`, `ca` (when known) | A bundle was rejected at load; the previous generation keeps serving. `trigger` is one of `initial_load`, `scheduled_reload`, `admin_reload`, `on_demand_reload`, `on_demand_all_reload`. |
+| `bundle_admission` | warn | `trust`, `producer` | A bundle was admitted **without** authenticating its seal, under `storage.allow_unauthenticated_bundles = true`. `trust` is `unauthenticated_demo`. Should never appear outside a local demo. |
+| `bundle_install` | info | `ca`, `producer`, `bundle_id`, `epoch`, `signer`, `destination` | `hoike import` authenticated a bundle and is about to install it. `signer` is the SHA-256 fingerprint of the seal signer certificate. |
+| `bundle_install_committed` | info | `ca`, `epoch`, `bundle_id` | The installation's state descriptor was committed — the point of no return for that generation. |
+| `bundle_install_publication_warning` | info | `ca` | The installation is committed, but writing the convenience copy at the configured bundle path failed. Startup recovers from the committed snapshot; retrying the import repairs the path. |
+
+### Serving and administration
+
+| `event` | Level | Fields | Meaning |
+|---------|-------|--------|---------|
+| `request_rejected` | info | `reason`, `serial` | An OCSP request was refused. Today the only reason is `unauthorized` (a CertID under no scope this node serves). |
+| `routing_collision` | warn | `ca`, `scopes`, `serial` | One CertID matched more than one loaded scope. The responder answered from `ca`, the first by configuration order; `scopes` is how many matched. Also counted in `hoike_routing_collisions_total`. *New in 0.3.0.* |
+| `serials_query` | info | `ca`, `kind`, `operator`; `serial` on point lookups | A serials query API request. `kind` is `enumerate`, `point` or `changes`. This is the one event that names the operator. |
+
+### `bundle_id`
+
+Since 0.3.0 `signer_generation`, `bundle_install` and `bundle_install_committed` carry the bundle's `bundle_id` — the UUIDv7 the signer assigned when it produced the generation. The same value appears in `ahu inspect`, `GET /api/admin/bundles` and the web UI, so a signer's production record can be matched exactly to what an edge installed. An epoch only orders generations within one scope; a bundle ID names one artifact. Bundles produced before 0.3.0 carry the nil UUID.
 
 ### `bundle_load_failed` reasons
 
@@ -36,33 +51,45 @@ hoike emits a structured audit log on a dedicated `tracing` target named `audit`
 
 `rollback` and `fork` are the events a SOC should alert on: both indicate that something other than the authorized signer is trying to influence what the edge serves.
 
-### Correlating by `bundle_id`
-
-Since 0.3.0 a generation can be followed end to end by its `bundle_id`: the signer's `signer_generation` event, an enclave's `bundle_install` / `bundle_install_committed` events, `GET /api/admin/bundles` on each edge, and `ahu inspect` on the file all report the same value. It is more precise than the epoch, which only orders generations within one scope.
-
 ## Output and forwarding
 
 Audit events go to the same subscriber as operational logs, on stdout in the default `tracing` text format:
 
-```
-2026-09-17T14:02:11.318Z  INFO audit: event="bundle_load_failed" trigger="scheduled_reload" reason="rollback" ca="enterprise-ca"
+```text
+2026-12-17T03:09:56.799134Z  INFO audit: authenticated bundle installation starting event="bundle_install" ca="demo-ca" producer=hoike-cli bundle_id=01a281f0-ccb1-775e-9c1b-46417d670ce0 epoch=1 signer=2cfea351262015a2f46c7cd27b07ef92a6d0024f854004945cd7554766ebec21 destination=/var/lib/hoike/bundles/demo-ca.ahu
+2026-12-17T03:09:56.800650Z  INFO audit: authenticated bundle installation committed event="bundle_install_committed" ca="demo-ca" epoch=1 bundle_id=01a281f0-ccb1-775e-9c1b-46417d670ce0
 ```
 
-Fields are `key="value"` pairs after the `audit:` target marker. A JSON formatter and a journald sink are planned; until then, collectors should key on the literal `audit:` marker and parse the `key="value"` pairs.
+After the `audit:` target marker comes an optional message, then `key=value` pairs. String values are quoted; numbers, identifiers and paths may be bare. A JSON formatter and a journald sink are planned; until then, collectors should key on the literal `audit:` marker and parse the `key=value` pairs, accepting both quoted and bare values.
 
-Under systemd, stdout lands in journald; filter with `journalctl -u hoike -o json | jq 'select(.target=="audit")'`. In containers, the platform's log collector picks up stdout. hoike does not rotate, sign, or persist audit records itself — durability and tamper protection are provided by journald permissions, the collector, and the SIEM. Document those controls as part of the deployment; evaluators and STIG reviewers will ask for them.
+Under systemd, stdout lands in journald; with the shipped units, read it with `journalctl -u hoike-edge` (or `hoike-signer`, `hoike-combined`) and filter on the ` audit: ` marker. In containers, the platform's log collector picks up stdout. hoike does not rotate, sign, or persist audit records itself — durability and tamper protection are provided by journald permissions, the collector, and the SIEM. Document those controls as part of the deployment; evaluators and STIG reviewers will ask for them.
+
+### PKCS#11 events (0.3.1)
+
+Not in the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) adds three
+events from the PKCS#11 provider, all at info:
+
+| `event` | Meaning |
+|---------|---------|
+| `pkcs11_provider_opened` | A PKCS#11 module and token were opened. Carries `module`, `slot`, `token_label`, `signing_mechanisms`, `session_pool_size`. |
+| `pkcs11_key_loaded` | A signing key was located and its on-token self-test signature verified. Carries the token, the key selector, `key_algorithm` and the signature algorithm. |
+| `pkcs11_session_recovered` | A lost session or stale key handle was reopened and the operation retried once. |
+
+`hoike check` emits the first two as well, because its token probe opens the
+provider and loads the key. See
+[Signature Algorithms and Crypto Policy](../operator/crypto-policy.md#pkcs11-keys).
 
 ## Coverage and planned additions
 
 The current catalog covers the integrity-critical paths (what was loaded, what was signed, what was refused). It does not yet record:
 
 - login success, failure, and logout with operator name and source address;
-- the operator behind an admin-triggered reload, sign, or rotate (only `serials_query` carries the operator name today);
+- the operator behind an admin-triggered reload, sign, or rotate (only `serials_query` names its operator today);
 - configuration reload;
 - role-denied requests (`403`);
 - TLS handshake failures on the admin listener.
 
-These are required by the NIAP audit SFRs (FAU_GEN.1/2) and the Application Security and Development STIG and are scheduled for a later release. Fields will be added, not renamed, so existing parsers keep working.
+These are required by the NIAP audit SFRs (FAU_GEN.1/2) and the Application Security and Development STIG and are scheduled for the next release. Fields will be added, not renamed, so existing parsers keep working.
 
 ## Metrics are not audit
 

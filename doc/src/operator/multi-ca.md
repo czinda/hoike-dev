@@ -32,64 +32,41 @@ Add one `[[ca]]` section per CA. Each section is independent — it has its own 
 ```toml
 [[ca]]
 label          = "enterprise-issuing-01"
+source         = { type = "crl", path = "/var/lib/hoike/crls/enterprise.crl" }
+signing        = "ca-direct"
 sig_alg        = "ecdsa-p256"
+responder_id   = "by-key"
 certid_compat  = "dual"
 nonce_policy   = "ignore"
-validity_secs  = 86400
-batch_interval = 3600
-seal_key       = "/etc/hoike/seal/seal.p8"
-seal_cert      = "/etc/hoike/seal/seal.pem"
-
-[ca.source]
-type        = "crl"
-path        = "/var/lib/hoike/crls/enterprise.crl"
-issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"
-
-[ca.signing_key]           # CA-direct: no responder_cert
-type = "file"
-path = "/etc/hoike/keys/enterprise-ca.p8"
+validity       = "24h"
+batch_interval = "1h"
 
 [[ca]]
 label          = "device-ca"
+source         = { type = "crl", path = "/var/lib/hoike/crls/device.crl" }
+signing        = "delegated"
+responder_cert = "/etc/hoike/device-responder.pem"
+responder_key  = "/etc/hoike/device-responder.key"
 sig_alg        = "ecdsa-p384"
-responder_cert = "/etc/hoike/device-responder.pem"   # delegated responder
+responder_id   = "by-key"
 certid_compat  = "sha256"
 nonce_policy   = "ignore"
-validity_secs  = 43200
-batch_interval = 1800
-seal_key       = "/etc/hoike/seal/seal.p8"
-seal_cert      = "/etc/hoike/seal/seal.pem"
-
-[ca.source]
-type        = "crl"
-path        = "/var/lib/hoike/crls/device.crl"
-issuer_cert = "/etc/hoike/trust/device-ca.crt"
-
-[ca.signing_key]
-type = "file"
-path = "/etc/hoike/keys/device-responder.p8"   # P-384 key, matching sig_alg
+validity        = "12h"
+batch_interval  = "30m"
 
 [[ca]]
 label          = "legacy-root"
-sig_alg        = "rsa-pkcs1-sha256"
+source         = { type = "crl", path = "/var/lib/hoike/crls/legacy-root.crl" }
+signing        = "ca-direct"
+sig_alg        = "ecdsa-p256"
+responder_id   = "by-key"
 certid_compat  = "sha1"
 nonce_policy   = "ignore"
-validity_secs  = 172800
-batch_interval = 14400
-seal_key       = "/etc/hoike/seal/seal.p8"
-seal_cert      = "/etc/hoike/seal/seal.pem"
-
-[ca.source]
-type        = "crl"
-path        = "/var/lib/hoike/crls/legacy-root.crl"
-issuer_cert = "/etc/hoike/trust/legacy-root.crt"
-
-[ca.signing_key]
-type = "file"
-path = "/etc/hoike/keys/legacy-root.p8"         # RSA key, matching sig_alg
+validity       = "48h"
+batch_interval = "4h"
 ```
 
-The `label` field is a human-readable identifier used in logs and metrics, and it names the bundle file: each CA is served from exactly `bundle_dir/<label>.ahu` unless `bundle_file` overrides it. It must be unique across all `[[ca]]` sections. Each CA picks its own `sig_alg`, and the signing key's type must match it; one `[crypto]` policy applies to all of them. Keys and timing are all real configuration keys (see [Configuration Reference](configuration.md)) — every table is parsed with `deny_unknown_fields`, so anything else fails to load.
+The `label` field is a human-readable identifier used in logs and metrics. It must be unique across all `[[ca]]` sections.
 
 ## Re-keyed CAs
 
@@ -100,16 +77,16 @@ Configure both as separate `[[ca]]` entries:
 ```toml
 [[ca]]
 label  = "enterprise-issuing-01-2023"
-source = { type = "crl", path = "/var/lib/hoike/crls/enterprise-2023.crl", issuer_cert = "/etc/hoike/trust/enterprise-2023.crt" }
+source = { type = "crl", path = "/var/lib/hoike/crls/enterprise-2023.crl" }
 # ... old key's signing config
 
 [[ca]]
 label  = "enterprise-issuing-01-2025"
-source = { type = "crl", path = "/var/lib/hoike/crls/enterprise-2025.crl", issuer_cert = "/etc/hoike/trust/enterprise-2025.crt" }
+source = { type = "crl", path = "/var/lib/hoike/crls/enterprise-2025.crl" }
 # ... new key's signing config
 ```
 
-Both entries are active simultaneously. As old certificates expire and are no longer queried, you can remove the old entry. Because the two keys produce different `issuerKeyHash` values, the entries do not collide; if two scopes ever do answer for the same serial under the same issuer hashes, that is a [routing collision](#routing-collisions).
+Both entries are active simultaneously. As old certificates expire and are no longer queried, you can remove the old entry.
 
 ## Cross-signed CAs
 
@@ -119,21 +96,9 @@ Handle this the same way as re-keyed CAs: one `[[ca]]` entry per cross-signed va
 
 ## Collision Resolution
 
-The multimap is keyed by the CertID's issuer name and key hashes. Accidental hash collisions between CA keys do not occur in practice; the multi-value design exists for the cases where more than one configured scope legitimately answers for the same issuer hashes — the same CA appearing under both its SHA-1 and SHA-256 hashes with `certid_compat = "dual"`, or two loaded bundles covering the same CA. Within the matched scopes, the response is found by matching the full CertID against each bundle's index.
+The multimap is keyed by `issuerKeyHash`. In the astronomically unlikely case that two different CAs produce the same hash (effectively impossible with SHA-256, but theoretically possible with SHA-1 truncation), the multimap holds both entries. Resolution proceeds by `serialNumber` — the correct response is found by matching **both** `issuerKeyHash` and `serialNumber` against the bundle index.
 
-### Routing collisions
-
-A **routing collision** is the case where *more than one* configured scope holds an entry for the same serial under the same issuer hashes — a re-keyed CA whose old and new bundles overlap, cross-signing, a key shared across a hierarchy migration, or simply two bundles claiming the same CA. It is a misconfiguration: the responder answers from the **first matching scope in configuration order**, which may not be the one you consider authoritative.
-
-Since 0.3.0 a collision is visible in three places, not only in a log line a level filter may drop:
-
-| Signal | Content |
-|--------|---------|
-| `hoike_routing_collisions_total{ca}` | Counter, incremented once per colliding request, labelled with the CA that answered |
-| `hoike_routing_collision_scopes{ca}` | Gauge: how many scopes matched on the widest collision seen, so a two-scope re-key overlap can be told apart from something badly wrong |
-| `routing_collision` audit event | `WARN` on the `audit` target, with `scopes`, `serial`, and `ca` (the label answered from) — see [Audit Logging](../security/audit-logging.md) |
-
-The shipped Prometheus rule `HoikeRoutingCollision` fires when the counter increases. To resolve, decide which bundle is authoritative for that CA, and remove or re-scope the other — or reorder the `[[ca]]` sections if the first-match answer is the one you want during a deliberate overlap. The metrics need a build with the `metrics` feature and a configured `metrics_listen`.
+In practice, hash collisions between CA keys do not occur. The multimap's multi-value design exists to handle the `certid_compat = "dual"` case cleanly, where the same CA appears under both its SHA-1 and SHA-256 hashes.
 
 ## The `certid_compat` Setting
 

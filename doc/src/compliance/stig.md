@@ -21,13 +21,13 @@ hoike is designed to be deployed on a host that is itself STIG-compliant — Red
 | Input validation and bounded requests | OCSP body limit (`max_request`, 8,192 bytes default); admin login body 4,096 bytes with a 5-second read timeout; checked DER parsing; no unbounded upstream reads |
 | Error messages do not reveal internals | Static OCSP error responses; short admin error strings; no stack traces |
 | No default or shared accounts | Operators must be configured explicitly |
-| Least privilege | Container runs as `nonroot` (uid 65532); no capabilities required. Shipped systemd units run with an empty capability bounding set and a `@system-service` syscall filter (`systemd-analyze security` exposure 1.1 edge, 1.5 signer/combined) |
+| Least privilege | The published image runs as uid 65532 on a distroless base with no shell; the shipped systemd units run as a dedicated `hoike` user with `NoNewPrivileges`, an empty capability set and a read-only filesystem apart from the state directory ([Deployment Packaging](../operator/deployment.md)) |
 | Separation of management and data interfaces | `admin_listen` and `metrics_listen` are distinct from the OCSP listener |
 | Session termination on logout | `DELETE /session` invalidates the token |
 | Role-based access | Administrator, Operator, Viewer enforced on every admin route |
 | Certificate expiry notification | Key-rotation monitor warns before `responder_cert` expiry |
-| Third-party component tracking | Locked dependency set; `cargo audit` and `cargo-deny` gate every pull request; the advisories reported before 0.3.0 are resolved, and `rustls-pemfile` survives only as a transitive dependency. Licence notices for every linked component are collected in `THIRD-PARTY-LICENSES.md` (0.3.1) |
-| Application reports its version | `hoike --version` and `ahu --version` (since 0.3.0) |
+| Third-party component tracking | Locked dependency set; `cargo audit` and `cargo deny` gate every pull request (advisories, licences, banned crates, sources). The audit reports zero vulnerabilities at the 0.3.0 lockfile (one non-fatal warning: `rustls-pemfile` unmaintained, transitive only). The release image is scanned for high and critical OS-package findings before it is published |
+| Application reports its version | `hoike --version` / `ahu --version` (0.3.0); each bundle generation has a unique `bundle_id` |
 
 ## Met by configuration
 
@@ -37,10 +37,9 @@ hoike is designed to be deployed on a host that is itself STIG-compliant — Red
 | Mutual authentication of administrative connections | `server.admin_tls.client_ca` |
 | Use of an approved PKI for management TLS | Point `client_ca` and the server certificate at the organization's or DoD's issuing CA |
 | Credentials not stored in clear text | `pin_env` and `bind_password_env` instead of `pin` and `bind_password`; password hashes only in `operators` |
-| Encrypted channels to backing services | `forward_to` must be `https://`; directory `tls = "ldaps"` or `"starttls"` — set it explicitly, because the default is `"none"` (cleartext bind password) |
+| Encrypted channels to backing services | `forward_to` must be `https://`; directory `tls = "ldaps"` or `"starttls"` |
 | Session lifetime | `session_ttl_secs` (set 900 or less for privileged nodes) |
 | Non-production features disabled | Do not use `--demo-key`, `signing_key.type = "demo"`, or `forward_insecure` |
-| Restrict cryptographic algorithms | `[crypto] policy` (0.3.1), e.g. `high-assurance` or `cnsa-1.0`. Restricts algorithms only; it is not a FIPS-validated-module claim |
 
 ## Open in this release
 
@@ -55,17 +54,18 @@ hoike is designed to be deployed on a host that is itself STIG-compliant — Red
 | Re-authentication for privileged functions | Open | Restrict `administrator` role to a minimum set of accounts; mTLS |
 | HTTP security headers on the web UI | Open | Serve the UI only over the mTLS admin listener; or omit `server.webui` |
 | Audit of login success/failure and operator identity on privileged actions | Open | Correlate admin-listener access logs at the ingress with hoike audit events |
-| Signed release artifacts and images | Open (SHA-256 checksums only) | Build from source in the organization's pipeline and sign there |
+| Signed release artifacts and images | Open (SHA-256 checksums for archives, digest for the image; no signature, SBOM or provenance attestation) | Verify the published checksum and pin the image by digest ([Release Artifacts](../releases/artifacts.md)); or build from source in the organization's pipeline and sign there |
 
 All items in this table are scheduled; see the remediation ledgers in the [repository's `docs/` directory](https://github.com/czinda/hoike/tree/main/docs).
 
 ## Evidence to collect for a checklist
 
-- `hoike --version` output for every deployed binary
-- `hoike check --config /etc/hoike/hoike.toml` output with no unexplained warnings, and a `Mode:` line that matches the intended role (an unrecognised `server.mode` is accepted and runs serving-only — known issue C17)
+- `hoike check --config /etc/hoike/hoike.toml` output with no unexplained warnings
 - The effective configuration from `GET /api/admin/config` (secrets are redacted)
-- `cargo audit` report for the deployed lockfile
-- Container image digest and base image (`gcr.io/distroless/cc-debian13` today; Red Hat Universal Base Image once the rebase lands)
+- `hoike --version` output and the `bundle_id` / epoch of the bundle each node is serving (`hoike check`, or `GET /api/admin/bundles`)
+- `cargo audit` and `cargo deny check` reports for the deployed lockfile
+- Container image digest and base image. The 0.3.0 image is `gcr.io/distroless/cc-debian13:nonroot`, not Red Hat Universal Base Image; the UBI rebase described under [FIPS 140-3 Status](fips.md) has not landed
+- The alert rules in force ([Monitoring and Alerting](../operator/monitoring.md)) and evidence that they route to an on-call destination
 - Host STIG scan results (OpenSCAP) for the node
 - Audit forwarding configuration and a sample `rollback` or `fork` event reaching the SIEM
 

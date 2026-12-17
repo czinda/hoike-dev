@@ -19,13 +19,17 @@ path        = "/var/lib/hoike/crl/enterprise-ca.crl"   # DER or PEM
 issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"      # required
 ```
 
+> **hoike does not fetch CRLs.** `path` is a local file; nothing in hoike downloads from a CRL distribution point, and there is no HTTP source type. Something you operate — a timer, the CA's publisher, a transfer job — must place each new CRL at `path` (write to a temporary name and rename, so the signer never reads a partial file). A CRL that stops arriving is not an error until its `nextUpdate` passes; then generations stop and bundles age out. Alert on bundle age ([Monitoring and Alerting](monitoring.md)).
+
 `issuer_cert` is **trusted configuration**, not a certificate discovered alongside the CRL. Its subject and public key must match the CA identity the bundle is scoped to; a mismatch is a configuration error. The standalone `hoike sign` command takes the same certificate through `--issuer`.
 
 ### Verification profile
 
+The table describes the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) widens the signature row: CRLs signed with ECDSA P-384 or P-521 and with RSASSA-PSS are accepted — see [Signature Algorithms and Crypto Policy](crypto-policy.md#verification).
+
 | Check | Behaviour |
 |-------|-----------|
-| Signature | Must verify under `issuer_cert`. Supported: ECDSA on P-256, P-384 and P-521 with SHA-256/384/512; RSA PKCS#1 v1.5 and RSASSA-PSS (MGF1, salt = digest length) with SHA-256/384/512 and 2048–8192-bit keys; ML-DSA-44/65/87. P-384, P-521 and PSS issuers are accepted from 0.3.1; other algorithms are rejected explicitly. |
+| Signature | Must verify under `issuer_cert`. Supported: ECDSA P-256 with SHA-256; RSA PKCS#1 v1.5 with SHA-256/384/512 and 2048–8192-bit keys; ML-DSA-44/65/87. RSA-PSS and P-384 are rejected explicitly. |
 | Issuer binding | CRL issuer name must equal the certificate subject; the authority key identifier, when present, must match. |
 | Validity window | `thisUpdate` must be in the past and `nextUpdate` in the future, with a small clock-skew allowance. An expired or future-dated CRL is rejected; the previous bundle stays in service. |
 | Delta and indirect CRLs | Rejected. hoike only consumes complete, direct CRLs. |

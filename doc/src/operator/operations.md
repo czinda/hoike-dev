@@ -4,20 +4,19 @@ A runbook for the people who install, watch and recover a hoike deployment.
 It assumes no Rust. Everything here is a command you run, a file you look at,
 a metric you alert on, or a number you plan capacity with.
 
-Companion documents:
+Companion pages:
 
-- [Deployment and Packaging](deployment.md) — the shipped units, RPM spec,
-  compose example and Prometheus/Grafana assets, with install commands.
-- [Configuration Reference](configuration.md), the [hoike CLI](../reference/hoike-cli.md)
-  and [Admin API and RBAC](../security/admin-api.md) — every key, command and route.
-- [`hoike-design.md`](https://github.com/czinda/hoike/blob/main/hoike-design.md) — the target architecture, including
-  parts not yet built.
+- [Deployment Packaging](./deployment.md) — the shipped systemd units, RPM
+  spec, compose example and container image, with install commands.
+- [Monitoring and Alerting](./monitoring.md) — every metric, the 17 shipped
+  alerts and the Grafana dashboard.
+- [Configuration Reference](./configuration.md) — every configuration key.
+- [Release Artifacts](../releases/artifacts.md) — which archive or image to
+  install on which host.
 
-> This page tracks the upstream runbook,
-> [`docs/operations.md`](https://github.com/czinda/hoike/blob/main/docs/operations.md), for hoike 0.3.1.
-
-Everything below was exercised against the hoike binaries. Where a
-number is measured, the measurement conditions are stated; where something is
+This page tracks `docs/operations.md` in the hoike repository as of 0.3.0.
+Every command in it was exercised against the 0.3.0 binaries. Where a number
+is measured, the measurement conditions are stated; where something is
 untested, it says so.
 
 ---
@@ -74,9 +73,9 @@ keyless, so an edge host compromise yields no signing capability. Keep it that
 way — an edge needs `bundle_dir` (read-only is fine) and its own state
 directory, nothing else.
 
-`deploy/systemd/` ships a hardened unit per profile and
-[Deployment and Packaging](deployment.md) gives the install commands and the measured `systemd-analyze security`
-exposure scores. The container image (`ghcr.io/czinda/hoike`) runs as
+`deploy/systemd/` ships a hardened unit per profile;
+[Deployment Packaging](./deployment.md) gives the install commands and the
+measured `systemd-analyze security` exposure scores. The container image (`ghcr.io/czinda/hoike`) runs as
 `nonroot:nonroot`, **uid 65532**: every volume the responder writes, the state
 directory above all, must be writable by that uid or the first write fails with
 `Permission denied (os error 13)`. Only port 2560 is exposed; publish the admin
@@ -250,14 +249,14 @@ source that knows about issuance (the 389 DS feeds, which populate the SQL
 issuance mirror). Operators who see `unauthorized` for a certificate they know
 is good should check this first.
 
-A related trap: a revoked serial that also appears in `--good-serials` *with
-different zero-padding* (`0A` in the CRL, `000A` in your list) produces two
-entries with the same CertID. `hoike sign` writes that bundle without
-complaint; the server rejects it at load with
-`bundle error: duplicate entry key at index N: <hex>`. A byte-identical repeat
-is harmless — the revocation wins. Write good serials in the CA's own hex form
-(`openssl x509 -noout -serial`), and run `hoike check` on the bundle before it
-leaves the signer.
+A related trap: a serial that the CRL revokes and that `--good-serials` also
+lists *with different zero-padding* (`0A` in one, `000A` in the other — the
+same integer, different bytes) produces two entries with the same CertID.
+`hoike sign` writes that bundle without complaint; the server rejects it at
+load with `bundle error: duplicate entry key at index N: <hex>`. A
+byte-identical serial is fine — revocation wins. Write good-serial lists in the
+same hex form the CA uses (`openssl x509 -noout -serial`), and run
+`hoike check` against the bundle before it leaves the signer.
 
 ---
 
@@ -300,7 +299,8 @@ than an epoch number, which only orders generations within a scope.
 
 `deploy/prometheus/hoike.rules.yml` ships 17 alerts with promtool unit tests
 (`deploy/prometheus/tests/`), and `deploy/grafana/hoike-dashboard.json` is a
-reference dashboard. The `for:` durations and thresholds are calibrated for a
+reference dashboard — see [Monitoring and Alerting](./monitoring.md) for the
+metric catalog and the alert expressions. The `for:` durations and thresholds are calibrated for a
 24-hour validity window with a 1-hour batch interval; retune them to your own
 numbers before deploying.
 
@@ -518,14 +518,16 @@ hoike query --url http://127.0.0.1:2560 --cert /etc/pki/leaf.pem --issuer /etc/p
 
 An upgrade does not invalidate anything already published. If you have to back
 out, reinstall the previous package and restart — the state directory is
-compatible in both directions within a format version, and no generation is
+compatible in both directions between 0.3.x builds, and no generation is
 rewritten by the upgrade itself. The exception is the 0.2.0 release: its
-binaries predate the committed-snapshot state layout and are not qualified to
-read state that 0.3.0 has written, so take a backup of the state directory
-(§8) before a 0.2.0 → 0.3.0 upgrade and back out by restoring it.
+binaries are not qualified to read state written by 0.3.0, so backing out that
+far means restoring the pre-upgrade backup of the state directory (§8) along
+with the old binary.
 
-Check the [Release Notes](../reference/changelog.md) and [Upgrading](upgrading.md) for the release you are moving to before upgrading a
-signer; a feature-set or configuration change is called out there.
+Check the [Release Notes](../releases/release-notes.md) for the release you
+are moving to before upgrading a signer; a feature-set or configuration change
+is called out there. [Upgrading](./upgrading.md) lists the per-version
+breaking changes.
 
 ### The two migrations that are not automatic
 
@@ -594,9 +596,9 @@ validity once before startup and again before every generation pass — so the
 effective cadence is `batch_interval`, not a separate timer. It warns
 `renew_before_days` (default 7, and applied even with no `[ca.X.key_rotation]`
 block) before expiry, and if `[ca.X.key_rotation].rotation_command` is set it
-is run as `sh -c <command>` — with **no arguments**, so the command must know
-which CA and certificate it renews — then the certificate is re-read. It runs
-when the certificate is inside the renewal window *or already expired*. hoike **monitors and invokes**; it does not itself
+is executed through `sh -c` exactly as written — hoike appends no arguments,
+so put the CA label and paths in the command string — and then the
+certificate is re-read. hoike **monitors and invokes**; it does not itself
 obtain a new certificate. What your command does is your integration.
 
 One caveat: `check_interval_hours` is accepted by the configuration parser but
@@ -705,10 +707,9 @@ Collected from the sections above, for the person reading this at 3 a.m.:
   cold volume.
 - No `good_serials` config key exists; only `--good-serials` on the CLI. A
   CRL-only signer answers `unauthorized` for good certificates.
-- A revoked serial repeated in the good-serial list with different zero-padding
-  produces a duplicate entry key that only fails at load, not at signing.
-- `server.mode` is not validated: a typo of `signer` or `combined` runs as a
-  serving-only node that never signs. Read the `Mode:` line of `hoike check`.
+- A revoked serial that the good-serial list repeats with different
+  zero-padding produces a duplicate entry key that only fails at load, not at
+  signing.
 - `.writer.lock` must never be deleted, and bounds writers on one host only.
   Never share a state directory between hosts.
 - `state.json` and `generations/` are one backup unit, restored to the same
@@ -734,8 +735,9 @@ Collected from the sections above, for the person reading this at 3 a.m.:
   `ssl-mode=DISABLED` opt-out) or fail with a connector-not-implemented error.
   Use a TLS tunnel or a host-local socket until the rustls connector lands.
 - **RHEL 9 package qualification.** `deploy/rpm/hoike.spec` is a reference
-  spec; [Deployment and Packaging](deployment.md#rpm) records that it has not
-  yet been built or installed on a RHEL 9 host.
+  spec that has not yet been built or installed on a RHEL 9 host. The 0.3.0
+  `-gnu` release archives also need glibc 2.38, which RHEL 9 does not have —
+  see [Release Artifacts](../releases/artifacts.md).
 - **General PKIX path building.** Seal admission supports exact certificate
   pins or a bounded direct-issued CA profile, not arbitrary intermediate
   chains or policy processing.

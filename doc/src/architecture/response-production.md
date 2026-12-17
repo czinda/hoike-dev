@@ -2,8 +2,7 @@
 
 The signer produces OCSP responses in batch, packaging them into ahu
 bundles. This page covers the batch model, live signing, timestamp rules,
-dual CertID support, status outcomes, the signature algorithms and crypto
-provider layer, and post-quantum sizing.
+dual CertID support, status outcomes, and post-quantum sizing.
 
 ## Batch model
 
@@ -21,36 +20,34 @@ several consequences:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `batch_interval` | 3600 s (1 hour) | How often the signer produces a new generation |
-| `validity_secs` | 86400 s (24 hours) | The base `nextUpdate - thisUpdate` window |
-| `jitter_secs` | 7200 s (2 hours) | Upper bound of a deterministic per-certificate extension of `nextUpdate` |
+| `batch_interval` | 3600 (1 hour) | How often the signer produces a new generation |
+| `validity_secs` | 86400 (24 hours) | The base `nextUpdate - thisUpdate` window |
+| `jitter_secs` | 7200 (2 hours) | Upper bound of the per-certificate offset added to `nextUpdate` |
 
-The jitter is deterministic: it is derived from a SHA-256 hash of the
-serial number, so the same certificate always gets the same offset. It is
-*added* to `nextUpdate`, so it only ever extends a response's window, and
-the result is capped by the source's own `nextUpdate`. This prevents a
-mass-expiry event where all responses expire simultaneously.
+The jitter is deterministic: it is derived from a SHA-256 of the
+certificate serial, so the same certificate gets the same offset in every
+generation. It is added to `nextUpdate` only, so it can lengthen a
+response's window and never shorten it. This prevents a mass-expiry event
+where every response in a bundle expires at the same instant. No response
+outlives its source: every `nextUpdate` is capped at the revocation
+source's own `nextUpdate`.
 
 ```mermaid
 gantt
-    title Response validity windows (batch_interval = 1h, validity = 24h, jitter up to 2h)
+    title Response validity windows (batch_interval = 1h, validity = 24h)
     dateFormat HH:mm
     axisFormat %H:%M
 
     section Batch 1
-    Response A (jitter +0m)     :active, 00:00, 1440m
-    Response B (jitter +15m)    :active, 00:00, 1455m
-    Response C (jitter +42m)    :active, 00:00, 1482m
+    Response A (jitter +0m)     :active, 00:00, 24h
+    Response B (jitter +15m)    :active, 00:15, 24h
+    Response C (jitter +42m)    :active, 00:42, 24h
 
     section Batch 2
-    Response A (jitter +0m)     :active, 01:00, 1440m
-    Response B (jitter +15m)    :active, 01:00, 1455m
-    Response C (jitter +42m)    :active, 01:00, 1482m
+    Response A (jitter +0m)     :active, 01:00, 24h
+    Response B (jitter +15m)    :active, 01:15, 24h
+    Response C (jitter +42m)    :active, 01:42, 24h
 ```
-
-The signer outage budget -- how long the signer can be down before edges
-serve expired responses -- is `validity_secs − batch_interval`, 23 hours at
-the defaults. Jitter only raises individual responses above that floor.
 
 ### Epoch management
 
@@ -64,12 +61,6 @@ increasing integer that:
 The signer must persist the current epoch across restarts. Reusing an
 epoch is a fatal error.
 
-Each generation also gets a **`bundle_id`**, a UUIDv7 assigned at
-production (since 0.3.0). The epoch orders generations within a scope; the
-`bundle_id` names one artifact, and is what the audit log, admin API and web
-UI use to say which generation a node is serving. See
-[ahu Bundle Format](ahu-format.md#bundle-identity).
-
 ### Live signing and the signed unknown
 
 Nonce-bearing requests are the one case where a response cannot be
@@ -77,12 +68,8 @@ pre-signed: the nonce did not exist when the batch ran. Under
 `nonce_policy = "live"`, a signer or combined node builds a fresh
 `SingleResponse` carrying the client's nonce and signs it at request time,
 using the status extracted from the stored pre-signed response for that
-serial. Since 0.3.1 live signing works with every `sig_alg` on file and
-PKCS#11 keys, through the same provider path, mechanisms and `[crypto]`
-policy as batch signing (earlier releases supported ECDSA P-256 only); the
-demo key is ECDSA P-256 only. Live requests for one CA are signed one at a
-time, so the key's signing latency -- an HSM round trip, for a token key --
-bounds that CA's nonce throughput. Edges cannot sign; with `nonce_policy = "forward"` they relay
+serial. Live signing works with ECDSA file keys and PKCS#11 HSM signing
+keys. Edges cannot sign; with `nonce_policy = "forward"` they relay
 nonce-bearing requests to the CA's `forward_to` signer instead.
 
 The **signed unknown** extends live signing to serials with no stored
@@ -116,17 +103,19 @@ hoike follows RFC 9919 Section 5 and RFC 6960 for timestamp formatting:
 ### Validity computation
 
 ```
-thisUpdate     = source snapshot's thisUpdate   (the CRL's thisUpdate for a CRL source)
-nextUpdate     = min(thisUpdate + validity_secs + jitter(serial),
-                     source nextUpdate)
-producedAt     = time of production
-jitter(serial) = (first 32 bits of SHA-256(serial) / 2^32) × jitter_secs
+thisUpdate = generation_time
+nextUpdate = min(generation_time + validity_secs + jitter(serial),
+                 source.nextUpdate)
+producedAt = generation_time
 ```
 
-Every response in a generation shares `thisUpdate` and `producedAt`; only
-`nextUpdate` varies per certificate. A generation whose responses would
-already be expired is refused. `ahu inspect` shows the spread as
-`next_update_min` / `next_update_max`.
+Every entry in a generation shares one `thisUpdate`; only `nextUpdate`
+varies. The bundle manifest records the envelope -- `this_update_min`,
+`next_update_min` and `next_update_max` -- and `ahu inspect` prints it,
+so `next_update_max - next_update_min` equals `jitter_secs` unless the
+source cap bites. The operational consequence (how long a signer may be
+down before responses expire) is worked through in the
+[Operations Runbook](../operator/operations.md).
 
 ## Dual CertID support
 
@@ -256,52 +245,6 @@ The CMS seal on a dual-algorithm bundle is configured via the paired
 `--seal-key` / `--seal-cert` flags and must use a key distinct from either
 signing key.
 
-## Signature algorithms and the crypto provider layer
-
-Since 0.3.1 every OCSP signature, and every signature hoike verifies, goes
-through one provider layer in the `hoike-sign` crate (`hoike_sign::crypto`):
-
-- **Algorithm and OID registry.** One table maps each `sig_alg` name to its
-  key type, signature `AlgorithmIdentifier`, OID, and signature-size bounds.
-  Before 0.3.1 the ECDSA signature OID was defined in six separate places.
-- **`CryptoProvider` trait.** Providers expose opaque key handles and report
-  their capabilities; a signer is built from a provider key plus a signature
-  algorithm and the configured policy, and plugs into the OCSP response
-  builder. Two providers exist:
-  - **software** -- RustCrypto `p256` for ECDSA P-256 signing (the same
-    deterministic RFC 6979 implementation as before, byte-identical output),
-    AWS-LC (`aws-lc-rs`, non-FIPS build) for RSA, P-384 and P-521 signing and
-    for all classical verification, and RustCrypto `ml-dsa` for ML-DSA;
-  - **pkcs11** -- signs on a hardware token, discovering combined or raw
-    mechanisms and never falling back to software (see
-    [Signer Mode](../operator/signer.md#pkcs11--hsm-support)).
-- **Policy.** The `[crypto]` policy is checked by the signer for every key
-  backend before a key is used. A policy answers "is this allowed here?"; a
-  provider answers "can I do it?"; both must say yes.
-
-| `sig_alg` | Signature algorithm | Notes |
-|-----------|---------------------|-------|
-| `ecdsa-p256` / `-p384` / `-p521` | ECDSA with SHA-256 / SHA-384 / SHA-512 | DER `ECDSA-Sig-Value` |
-| `rsa-pkcs1-sha256` / `384` / `512` | RSASSA-PKCS1-v1_5 | RSA 2048–8192 bits |
-| `rsa-pss-sha256` / `384` / `512` | RSASSA-PSS | MGF1 over the same digest, salt length = digest length, parameters encoded in full per RFC 4055 |
-| `ml-dsa-44` / `65` / `87` | ML-DSA (FIPS 204) | Pure (full-message) variant |
-
-RSASSA-PSS signatures carry full RFC 4055 `RSASSA-PSS-params` -- hash
-algorithm, MGF1 with that hash, and salt length -- and parsing is strict:
-other PSS shapes are rejected. SHA-1 signatures are never generated.
-
-Verification -- of OCSP responses by `ahu verify` and of CRLs read by the
-signer -- uses the same layer and accepts ECDSA on all three curves with
-SHA-256/384/512, RSA PKCS#1 v1.5 and RSASSA-PSS, and ML-DSA. It checks the
-signing certificate's key type and curve against the signature algorithm
-rather than assuming P-256. CMS seals are unchanged: P-256 or ML-DSA with
-SHA-256.
-
-None of these providers is a validated cryptographic module. See
-[Signature Algorithms and Crypto Policy](../compliance/crypto-agility.md)
-for profiles and the full table, and
-[FIPS 140-3 Status](../compliance/fips.md).
-
 ## ResponderID
 
 RFC 9919 Section 5 mandates `byKey` ResponderID, which identifies the
@@ -322,10 +265,6 @@ ML-DSA signatures are substantially larger than ECDSA signatures. This
 affects individual response size, bundle size, and network bandwidth:
 
 ### Per-response size
-
-RSA signatures are as long as the modulus -- 256 bytes at 2048 bits, 512
-bytes at 4096 -- so RSA responses sit between ECDSA and ML-DSA; they are not
-tabulated here.
 
 | Algorithm | Signature size | Response size (no cert) | Response size (with delegated cert) |
 |-----------|---------------|-------------------------|-------------------------------------|
@@ -357,9 +296,12 @@ tabulated here.
    This does not reduce per-response size but reduces the signing workload
    and allows the signer to operate within HSM throughput constraints.
 
-3. **Delta distribution.** Instead of distributing a full bundle every
-   batch interval, distribute only the changes. For a stable certificate
-   population, delta bundles are orders of magnitude smaller than full
-   bundles. See [ahu Bundle Format](./ahu-format.md#delta-bundles).
+3. **Delta distribution** *(format-level; not produced by hoike today)*.
+   Instead of distributing a full bundle every batch interval, distribute
+   only the changes. The ahu format defines deltas and `ahu apply`
+   materializes them, but no hoike signer path generates one: every
+   generation is a full bundle. See
+   [ahu Bundle Format](./ahu-format.md#delta-bundles) and
+   [Delivery Status](../releases/delivery-status.md).
 
 For a detailed analysis, see [Post-Quantum Readiness](../compliance/pqc.md).

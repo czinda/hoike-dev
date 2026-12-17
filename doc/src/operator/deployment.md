@@ -1,11 +1,12 @@
-# Deployment and Packaging
+# Deployment Packaging
 
-hoike ships reference packaging for its three deployment profiles in
-[`deploy/`](https://github.com/czinda/hoike/tree/main/deploy) of the source repository. Everything there is
-reviewed and, where it can be, tested; what has *not* been exercised on a real
-target is said so plainly below rather than implied to work.
+Since 0.3.0 the repository ships reference packaging for the three deployment
+profiles under
+[`deploy/`](https://github.com/czinda/hoike/tree/main/deploy). Everything here
+is reviewed and, where it can be, tested in CI; what has *not* been exercised
+on a real target is said so plainly rather than implied to work.
 
-```
+```text
 deploy/
 ├── systemd/      hardened units for edge, signer and combined, plus
 │                 sysusers/tmpfiles fragments
@@ -15,54 +16,40 @@ deploy/
 └── grafana/      reference dashboard
 ```
 
-Operational procedure — first start, key rotation, bundle publication, backup
-and restore, incident response — lives in the
-[Operations Runbook](operations.md). This page is about the files and the
-release artifacts.
-
-## Release artifacts
-
-Each release attaches four archives with a `.sha256` beside each. The latest
-tagged release is v0.3.0, and the image tags are `0.3.0`, `0.3` and `latest`.
-From 0.3.1 (on `main`, not yet tagged) every archive also carries `LICENSE`, `LICENSE-APACHE`, `LICENSE-MIT`,
-`THIRD-PARTY-LICENSES.md` (the notices of the 307 statically linked Rust crates
-and 24 embedded npm packages), `README.md` and `CHANGELOG.md`; the 0.3.0
-archives held the two binaries only. Every binary reports its version with
-`hoike --version` and `ahu --version`.
-
-| Artifact | Runs on | PKCS#11 (HSM) signing |
-|---|---|---|
-| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | glibc **2.38 or later**: RHEL 10, Debian 13, Ubuntu 24.04 and newer. **Not** RHEL 9 (2.34), Debian 12 (2.36) or Ubuntu 22.04 (2.35), where it exits with `GLIBC_2.38' not found`. Run on x86_64; the aarch64 floor is read from the binary. | Yes: x86_64 signed through SoftHSM. aarch64 is the same build, not run. |
-| `x86_64-unknown-linux-musl` | Any x86_64 Linux; statically linked. | **No.** A static musl binary cannot load a shared library, so a PKCS#11 signer stops at its first pass with `Dynamic loading not supported`. Use it for edge nodes, which hold no key, or for file-key signers. |
-| `aarch64-apple-darwin` | macOS on Apple silicon. | Built and feature-checked in CI; not exercised against an HSM. |
-| Container image | Any `linux/amd64` container host (glibc 2.41 inside the image). | The vendor module must be present inside the container; not exercised in CI. |
-
-The 2.38 floor is deliberate: the `-gnu` archives target current
-distributions. For an HSM-backed signer on RHEL 9, Debian 12 or Ubuntu 22.04,
-use the container image with the vendor module mounted in, or build from source
-on that host — the [RPM spec](#rpm) does this, but has not yet been built on
-RHEL 9. The floor is set by the build host's headers, not the code: AWS-LC's C
-sources bind `sscanf`/`strtol` to glibc 2.38's C23 variants. CI holds it at
-2.38 with `scripts/check-glibc-floor.sh`, so it cannot move without someone
-choosing to.
-
-All release builds and the container image use the shipped feature set,
-`tls,metrics,pkcs11,dogtag-sync,embed-webui`. A plain `cargo build` has none of
-these — see [Installation](../quickstart/install.md) for what each feature gates.
+This page is about the files. Procedure — first start, key rotation, bundle
+publication, backup and restore, incident response — is in the
+[Operations Runbook](./operations.md). The Prometheus and Grafana assets are
+covered in [Monitoring and Alerting](./monitoring.md). To choose a binary
+archive or image, see [Release Artifacts](../releases/artifacts.md).
 
 ## Choosing a profile
 
-| Profile | Holds keys | Serves OCSP | Use when |
-|---|---|---|---|
-| `hoike-edge` | no | yes | Anything facing untrusted clients. The point of the design: a compromised edge cannot forge a GOOD response for a revoked certificate, because it has nothing to sign with. |
-| `hoike-signer` | yes | optionally | The tier that reads the revocation source and produces generations. Keep it off the public path. |
-| `hoike-combined` | yes | yes | A single-site PKI, a lab, a pilot. Convenient and weaker: a compromise of the responder is a compromise of the signing key. |
+| Profile | Unit | Holds keys | Serves OCSP | Use when |
+|---|---|---|---|---|
+| Edge | `hoike-edge.service` | no | yes | Anything facing untrusted clients. The point of the design: a compromised edge cannot forge a `good` response for a revoked certificate, because it has nothing to sign with. |
+| Signer | `hoike-signer.service` | yes | optionally | The tier that reads the revocation source and produces generations. Keep it off the public path. |
+| Combined | `hoike-combined.service` | yes | yes | A single-site PKI, a lab, a pilot. Convenient and weaker: a compromise of the responder is a compromise of the signing key. |
 
 Enable exactly one per host. All three use `/var/lib/hoike/state` as the state
 directory — its own subdirectory, because `hoike init-state` refuses a state
 directory that already contains anything, and `/var/lib/hoike` also holds
 `bundles/`. `hoike serve` holds an exclusive lock on the state directory for
 its whole life, so two units on one host would fight over it.
+
+## Filesystem layout
+
+| Path | Mode | Owner | Purpose |
+|---|---|---|---|
+| `/usr/bin/hoike`, `/usr/bin/ahu` | | root | Binaries |
+| `/etc/hoike/` | 0750 | `root:hoike` | Configuration, trust material, seal pins |
+| `/var/lib/hoike/` | 0700 | `hoike:hoike` | Service home |
+| `/var/lib/hoike/state/` | 0700 | `hoike:hoike` | Anti-rollback marks, writer lock, committed snapshots, the issuance mirror |
+| `/var/lib/hoike/bundles/` | 0750 | `hoike:hoike` | `<label>.ahu` — written by the signer, read by the edge |
+
+The edge and combined units read `/etc/hoike/hoike.toml`; the signer unit
+reads `/etc/hoike/signer.toml`. The signer and combined units also load an
+optional environment file (`/etc/hoike/signer.env`, `/etc/hoike/hoike.env`)
+for a PKCS#11 PIN or a mirror DSN, which never go in the configuration file.
 
 ## systemd
 
@@ -75,21 +62,41 @@ sudo systemd-tmpfiles --create
 sudo systemctl daemon-reload
 ```
 
+Then initialize state once, check, and start:
+
+```bash
+sudo -u hoike hoike init-state --config /etc/hoike/hoike.toml
+sudo -u hoike hoike check --config /etc/hoike/hoike.toml
+sudo systemctl enable --now hoike-edge
+```
+
+### Hardening
+
 The units are confined with the usual `Protect*` / `Restrict*` set, an empty
-capability bounding set and a `@system-service` syscall filter. Verified with:
+capability bounding set, `NoNewPrivileges`, `MemoryDenyWriteExecute`, a
+`@system-service` syscall filter with `@privileged` and `@resources` removed,
+address families restricted to IPv4, IPv6 and Unix sockets, and a read-only
+view of everything outside the state directory. Verify with:
 
 ```bash
 systemd-analyze verify deploy/systemd/hoike-edge.service
 systemd-analyze security --offline=true deploy/systemd/hoike-edge.service
 ```
 
-which reports exposure **1.1** for the edge and **1.5** for the signer and
-combined profiles (lower is tighter; systemd calls both "OK"). The signer is
-looser in exactly three places, each because its job requires it: it writes
-bundles, it may open an HSM device (so no `PrivateDevices=`), and a configured
-`rotation_command` runs inside its sandbox.
+| Unit | `systemd-analyze security` exposure |
+|---|---|
+| `hoike-edge.service` | **1.1** |
+| `hoike-signer.service` | **1.5** |
+| `hoike-combined.service` | **1.5** |
 
-Three things worth knowing before you edit them:
+Lower is tighter; systemd calls all three "OK". The signer is looser in
+exactly three places, each because its job requires it: it writes bundles, it
+may open an HSM device (so no `PrivateDevices=` and no `PrivateUsers=`), and a
+configured `rotation_command` runs inside its sandbox. CI runs
+`systemd-analyze verify` and enforces an exposure threshold, so loosening a
+directive has to be argued for in review.
+
+Three things worth knowing before you edit the units:
 
 - **No `Type=notify`.** hoike does not implement `sd_notify`, so systemd
   considers the unit started as soon as the binary execs. Readiness is
@@ -103,25 +110,45 @@ Three things worth knowing before you edit them:
 
 ## RPM
 
-[`deploy/rpm/hoike.spec`](https://github.com/czinda/hoike/blob/main/deploy/rpm/hoike.spec) builds both binaries with the shipped feature set
-(`tls,metrics,pkcs11,dogtag-sync`), installs the units, the sysusers and
+`deploy/rpm/hoike.spec` builds both binaries with
+`tls,metrics,pkcs11,dogtag-sync`, installs the units, the sysusers and
 tmpfiles fragments, the Prometheus rules, the Grafana dashboard and a
 configuration template, and splits `ahu` into its own subpackage under
 Apache-2.0 OR MIT.
 
 > **Not qualified.** This spec has not been built with `rpmbuild` or installed
-> on a RHEL 9 host — no RPM toolchain exists in this project's CI. Treat it as
-> a reviewed starting point: expect to adjust `BuildRequires`, the vendored-
-> dependency policy (Fedora/RHEL packaging normally wants `cargo vendor` or
-> `%cargo_prep`, not a network build), and the `%license` paths. The
-> `embed-webui` feature is omitted on purpose: it needs a Node toolchain in the
-> build root.
+> on a RHEL 9 host — there is no RPM toolchain in the project's CI. Treat it
+> as a reviewed starting point: expect to adjust `BuildRequires`, the
+> vendored-dependency policy (Fedora and RHEL packaging normally wants
+> `cargo vendor` or `%cargo_prep`, not a network build) and the `%license`
+> paths. The `embed-webui` feature is omitted on purpose: it needs a Node
+> toolchain in the build root, so an RPM-installed `hoike` has no built-in web
+> UI unless you serve one with `server.webui.static_dir`.
 
-The installed `/etc/hoike/hoike.toml` does **not** start: it declares no CA
-scope, so `hoike check` refuses it until an operator fills one in. A default
-configuration that happens to serve something is worse than one that will not
-start, because a responder answering for the wrong scope tells clients nothing
-while looking healthy.
+Building from this spec is currently the route to an HSM-backed signer on
+RHEL 9, where the 0.3.0 `-gnu` release archive does not start (it needs glibc
+2.38) and the musl archive cannot load a PKCS#11 module. See
+[Release Artifacts](../releases/artifacts.md).
+
+### The template does not start, on purpose
+
+The installed `/etc/hoike/hoike.toml` is:
+
+```toml
+[server]
+mode = "edge"
+listen = "127.0.0.1:2560"
+max_request = 8192
+
+[storage]
+bundle_dir = "/var/lib/hoike/bundles"
+state_db = "/var/lib/hoike/state"
+```
+
+It declares no CA scope, so `hoike check` refuses it until an operator fills
+one in. A default configuration that happens to serve something is worse than
+one that will not start, because a responder answering for the wrong scope
+tells clients nothing while looking healthy.
 
 ## Compose
 
@@ -135,6 +162,10 @@ podman-compose up --build                # or: docker compose up --build
 hoike query --url http://localhost:2560 --cert material/cert-0A.pem --issuer material/ca-cert.pem
 ```
 
+The edges publish on ports 2560 and 2570. They wait for a signer healthcheck
+(`hoike check`, `start_period: 30s`, six retries) because `hoike check` fails
+until the first generation exists.
+
 What it shows: the signer writes generations the edges admit only against the
 pinned seal certificate; no signing key material is mounted into an edge; each
 node keeps its own state directory.
@@ -147,16 +178,25 @@ plane.
 signer learns only which certificates are *revoked*. With
 `completeness = "partial"`, a serial the bundle does not hold is out of scope,
 not provably never-issued, so RFC 9919 asks for `unauthorized` rather than a
-signed `unknown`. To answer GOOD for a specific population, either pass
-`hoike sign --good-serials FILE` (a CLI-only input today — there is no
-configuration key for it) or use a directory source that sees the whole
-population and can prove `authoritative-complete`.
+signed `unknown`. To answer `good` for a specific population, either pass
+`hoike sign --good-serials FILE` (a CLI-only input — there is no configuration
+key for it) or use a directory source that sees the whole population and can
+prove `authoritative-complete`.
 
 ## Container image
 
 `ghcr.io/czinda/hoike`, built from `Containerfile` with the shipped feature set
-(`tls,metrics,pkcs11,dogtag-sync,embed-webui`), published by the `Container
-Image` CI job on a push to `main` or a `v*` tag. `linux/amd64` only.
+(`tls,metrics,pkcs11,dogtag-sync,embed-webui`) and published by CI on a push
+to `main` (`:main`) or a `v*` tag (`:0.3.0`, `:0.3`, `:latest`).
+`linux/amd64` only.
+
+```bash
+podman run -p 2560:2560 \
+  -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
+  -v ./bundles:/var/lib/hoike/bundles:ro \
+  -v ./state:/var/lib/hoike/state \
+  ghcr.io/czinda/hoike:0.3.0
+```
 
 Two things to know before mounting anything:
 
@@ -169,52 +209,32 @@ Two things to know before mounting anything:
   operator-chosen and deliberately not published by the image; expose them
   explicitly, on a private interface.
 
+State is never created implicitly, in a container either. Initialize the state
+volume once with the same image before the first `serve`:
+
 ```bash
-podman run -p 2560:2560 \
+podman run --rm \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
-  -v ./bundles:/var/lib/hoike/bundles:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:latest
+  ghcr.io/czinda/hoike:0.3.0 init-state --config /etc/hoike/hoike.toml
 ```
+
+The image has no shell. To run a diagnostic, invoke the binary directly:
+`podman exec <container> /usr/local/bin/hoike check --config /etc/hoike/hoike.toml`.
+`ahu` is at `/usr/local/bin/ahu`.
+
+### How the image is built and tested
 
 The build and runtime base images are pinned to an explicit Debian release on
-**both** sides, and they must stay equal: the binary is dynamically linked
-against the build stage's glibc and the distroless runtime provides only its
-own. `scripts/container-smoke.sh IMAGE` runs the image before CI pushes it —
-entrypoint, a bundle signed by the image itself, a served REVOKED and GOOD
-answer, `/metrics`, and the nonroot posture — so an image that cannot start is
-caught on the build rather than by whoever pulls it first.
+**both** sides — `rust:1.97-slim-trixie` and
+`gcr.io/distroless/cc-debian13:nonroot` — and they must stay equal: the binary
+is dynamically linked against the build stage's glibc and the distroless
+runtime provides only its own. (The 0.2.0 image broke exactly this rule and
+could not start.) The web UI is built in its own Node 24 stage first, so the
+embedded UI is always a real build.
 
-## Prometheus and Grafana
-
-```bash
-promtool check rules deploy/prometheus/hoike.rules.yml
-promtool test rules deploy/prometheus/tests/hoike.rules.test.yml
-```
-
-Both pass in CI. The rules cover freshness (expiry, staleness, a flat epoch),
-integrity (rollback and fork rejections, routing collisions, completeness
-downgrades), serving (process down, internal errors, an `unauthorized` surge,
-p99 latency, SHA-1 CertIDs still arriving) and the signer and fleet (slow
-generation passes, down members, a node with no peers). The two the design
-calls out as needing a human immediately — rollback and fork — are the only
-`critical` alerts besides "expired" and "down".
-
-Scrape configuration, assuming `metrics_listen = "127.0.0.1:2561"` behind a
-private interface:
-
-```yaml
-scrape_configs:
-  - job_name: hoike          # the rules' `up{job="hoike"}` expects this name
-    static_configs:
-      - targets: ['edge-1:2561', 'edge-2:2561', 'signer-1:2561']
-```
-
-The metrics listener exists only in a build with `--features metrics`;
-`hoike check` refuses a configured `metrics_listen` in a binary without it
-rather than binding a port that answers every scrape with 503.
-
-Import `deploy/grafana/hoike-dashboard.json` and pick a Prometheus data
-source. Every panel uses a metric `hoike-server/src/obs.rs` actually emits. The
-[Operations Runbook](operations.md#6-monitoring) lists every shipped alert with
-its first response.
+`scripts/container-smoke.sh IMAGE` runs the image before CI pushes it:
+entrypoint, a bundle signed by the image itself, a served `REVOKED` and `GOOD`
+answer, `/metrics`, and the nonroot posture. CI also scans the image's OS
+packages and fails on any high or critical vulnerability. Both run on every
+pull request, and the image that is pushed is the image that was tested.

@@ -14,17 +14,24 @@ rules, and licensing requirements for contributing to hoike.
 4. **Run the full check suite** before committing:
    ```sh
    cargo fmt --all -- --check
-   cargo clippy --workspace --all-targets --all-features -- -D warnings
-   cargo test --workspace
-   cargo test --workspace --features tls,metrics,pkcs11,dogtag-sync
+   cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+   cargo test --workspace --locked
+   cargo test --workspace --locked --features tls,metrics,pkcs11,dogtag-sync
    ```
-   The all-features clippy run includes `embed-webui`, so build the web UI
-   first (`cd webui && npm ci && npm run build`). See [Testing](./testing.md)
-   for the optional SoftHSM2 and OpenSSL prerequisites.
+   All-features clippy needs a built web UI (`cd webui && npm ci && npm run build`)
+   because `embed-webui` compiles `webui/dist/` in. If you touched
+   `Cargo.toml` or `Cargo.lock`, also run the two supply-chain gates CI
+   enforces on every pull request:
+   ```sh
+   cargo audit --deny unsound --deny yanked
+   cargo deny check
+   ```
 5. **Commit** with a clear message (see [Commit messages](#commit-messages))
-6. **Open a pull request** against `main`. CI runs the full pipeline --
-   including the container smoke test and the supply-chain audit -- on the
-   pull request; branch pushes alone do not trigger CI
+6. **Record notable changes** under `## [Unreleased]` in `CHANGELOG.md`
+   (Keep a Changelog format). Its status words describe implementation,
+   never production qualification or certification
+7. **Open a pull request** against `main`. Every CI job gates the pull
+   request; see [Testing](./testing.md#continuous-integration)
 
 ## Code style
 
@@ -43,10 +50,10 @@ Do not override these in individual crates.
 
 ### Linting
 
-Run clippy as CI does, with every feature and warnings denied:
+Run clippy with default settings:
 
 ```sh
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace
 ```
 
 Fix all warnings. Clippy lints should not be suppressed with
@@ -91,9 +98,11 @@ If you need async I/O for bundle operations, put it in `hoike-core` or
 ### Dependency flow is strictly downward
 
 ```
-hoike-cli -> hoike-server -> hoike-core -> ahu
+hoike-cli -> hoike-server -> hoike-sign -> hoike-core -> ahu
+                          -> hoike-core
                           -> hoike-gossip
-          -> hoike-sign   -> hoike-core -> ahu
+          -> hoike-sign
+          -> hoike-gossip
 ```
 
 No crate may depend on a crate above it in this graph. Specifically:
@@ -101,17 +110,22 @@ No crate may depend on a crate above it in this graph. Specifically:
 - `ahu` depends on nothing in the hoike workspace
 - `hoike-core` depends only on `ahu`
 - `hoike-sign` depends on `ahu` and `hoike-core`
-- `hoike-server` depends on `hoike-core` and `hoike-gossip`
+- `hoike-server` depends on `ahu`, `hoike-core`, `hoike-sign` and `hoike-gossip`
 - `hoike-gossip` depends on nothing in the hoike workspace (uses foca)
-- `hoike-cli` depends on `hoike-server` and `hoike-sign`
+- `hoike-cli` depends on all of the above
 
-### No signing at request time
+### No signing on the edge path
 
-The edge path (hoike-server) must never perform cryptographic signing
-operations. It reads pre-signed bytes from the loaded in-memory bundle and
-writes
-them directly to the response. If you find yourself importing signing
-functions into hoike-server, the design is wrong.
+Serving a pre-signed response must never perform a cryptographic signing
+operation: the handler reads stored bytes from the loaded bundle and
+writes them directly to the response. An `edge` node holds no signing key at all.
+
+`hoike-server` does link `hoike-sign`, for exactly two things that exist
+only on `signer` and `combined` nodes: live-nonce signing
+(`nonce_policy = "live"`) and the on-demand signing endpoint. Neither may
+become reachable in a serving-only mode. If a change makes the pre-signed
+lookup path call into a signer, or gives an edge a reason to load a key,
+the design is wrong.
 
 ## Licensing
 
@@ -150,36 +164,11 @@ with Apache-2.0 and MIT. Common compatible licenses:
 GPL, LGPL, MPL-2.0, and AGPL dependencies are **not** compatible with
 `ahu`. They may be used in the GPL-licensed crates.
 
-This split is enforced, not just documented: `deny.toml` and
-`cargo deny check licenses bans sources` cover licences, banned crates (a
-second TLS stack: `openssl`, `openssl-sys`, `native-tls`) and source
-provenance. Run the supply-chain checks before opening a pull request that
-touches dependencies:
-
-```sh
-cargo audit --deny unsound --deny yanked
-cargo deny check licenses bans sources
-```
-
-### Third-party licence notices
-
-`THIRD-PARTY-LICENSES.md` carries the licence texts of every Rust crate the
-binaries statically link (for the shipped feature set on all four release
-targets) and of the npm packages the embedded web UI is built from. It
-ships in every release archive and in the container image. **Any change to
-`Cargo.lock` or `webui/package-lock.json` must regenerate it**:
-
-```sh
-cargo install --locked cargo-about@0.9.3 --features cli   # pinned version
-cargo fetch --locked
-(cd webui && npm ci --no-audit --no-fund)
-scripts/third-party-licenses.sh            # rewrite the file
-scripts/third-party-licenses.sh --check    # what CI runs
-```
-
-The Security Audit CI job runs `--check` on every event and fails a
-dependency change that did not regenerate the file. Another cargo-about
-version may render the same tree differently, so use the pinned one.
+Since 0.3.0 this is enforced, not just documented: `deny.toml` holds the
+licence allow-list, bans `openssl`, `openssl-sys` and `native-tls` (all
+TLS runs on rustls over aws-lc-rs -- a second TLS stack is a second
+crypto boundary), and refuses any registry other than crates.io or any
+git source. `cargo deny check` fails the pull request otherwise.
 
 ## Commit messages
 
@@ -249,11 +238,10 @@ assistance.
 Before submitting a PR, verify:
 
 - [ ] `cargo fmt --all -- --check` passes
-- [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes
-- [ ] `cargo test --workspace` passes, with and without
-      `--features tls,metrics,pkcs11,dogtag-sync`
-- [ ] Dependency changes pass `cargo audit` and `cargo deny`, and
-      `THIRD-PARTY-LICENSES.md` is regenerated
+- [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings` has no warnings
+- [ ] `cargo test --workspace` passes, with and without `--features tls,metrics,pkcs11,dogtag-sync`
+- [ ] `cargo audit` and `cargo deny check` pass if dependencies changed
+- [ ] `CHANGELOG.md` has an entry under `[Unreleased]` for notable changes
 - [ ] `cargo doc --workspace --no-deps` builds without warnings
 - [ ] New public APIs have doc comments
 - [ ] New behavior has test coverage
@@ -266,8 +254,11 @@ Before submitting a PR, verify:
 File issues on the [GitHub issue tracker](https://github.com/czinda/hoike/issues).
 Include:
 
-- hoike version (`hoike --version`, plus the source commit if you built
-  from source)
+- hoike version (`hoike --version`; for a source build, the commit too)
+- How it was installed: release archive (which target), container image
+  (tag or digest), or source build (which features)
+- The `bundle_id` and epoch of the bundle involved, from `hoike check` or
+  `ahu inspect`, when the report concerns a bundle
 - Rust version (`rustc --version`)
 - Operating system
 - Steps to reproduce
