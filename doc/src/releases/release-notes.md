@@ -67,8 +67,8 @@ verification, and `hoike check` does not evaluate it for file keys.
 
 ### Fixes from running the 0.3.0 artifacts
 
-Queued in [czinda/hoike#6](https://github.com/czinda/hoike/pull/6) and recorded
-under 0.3.1 in its changelog. None changes how the responder answers, and none
+Merged to `main` in [czinda/hoike#6](https://github.com/czinda/hoike/pull/6) and
+recorded under 0.3.1 in the changelog. None changes how the responder answers, and none
 is in the 0.3.0 artifacts.
 
 - **Licence texts ship with the binaries.** Release archives add `LICENSE`,

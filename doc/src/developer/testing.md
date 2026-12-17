@@ -244,7 +244,7 @@ archives plus SHA-256 checksums. See
 
 Not covered by CI: a live 389 DS, a hardware HSM, power-loss behaviour,
 the RPM spec (never built), and the web UI beyond type-checking. Two
-further checks are queued for the release after 0.3.0
+further checks are merged to `main` for the release after 0.3.0
 ([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)) and are not part of
 0.3.0: a glibc-floor gate on the `-gnu` archives and a
 third-party-licence inventory check.
