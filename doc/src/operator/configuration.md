@@ -213,8 +213,9 @@ type = "demo"
 |-----|------|---------|-------------|
 | `sig_alg` | string | `"ecdsa-p256"` | Signature algorithm: `"ecdsa-p256"`, `"ecdsa-p384"`, `"ecdsa-p521"`, `"rsa-pkcs1-sha256\|384\|512"`, `"rsa-pss-sha256\|384\|512"`, `"ml-dsa-44"`, `"ml-dsa-65"`, or `"ml-dsa-87"`. Any other value is a startup error, and the signing key's type must match. `nonce_policy = "live"` works with every algorithm on file and PKCS#11 keys. (0.3.0 accepted only `ecdsa-p256` and ML-DSA, and signed live responses with P-256 only.) See [Signature Algorithms and Crypto Policy](crypto-policy.md). |
 | `responder_cert` | string | — | Path to the delegated OCSP signing certificate (DER or PEM). Embedded in each `BasicOCSPResponse.certs` per RFC 9919 §3.2.2. When set, `ResponderID` uses the cert's SPKI key hash. |
-| `seal_key` | string | — | Path to the CMS bundle-seal signing key (PKCS#8 PEM/DER for file keys). **Paired with `seal_cert`**: the pair is mandatory for production (file or PKCS#11) signing keys and must be cryptographically distinct from the OCSP signing key — a domain-separated separation proof is enforced, so pointing both at the same key via different paths or symlinks is rejected. Demo signing may omit both (a distinct ephemeral pair is generated); configuring exactly one of the two is always an error. See [Seal Trust Policy](seal-trust.md). |
+| `seal_key` | string | — | Path to the CMS bundle-seal signing key, a PKCS#8 PEM or DER file. ECDSA P-256 in 0.3.1 and earlier; on `main` since 0.3.1 also ML-DSA-44/65/87 and RSA (2048–8192 bits), detected from the file. The seal key is always a file, whatever the signing key's backend. **Paired with `seal_cert`**: the pair is mandatory for production (file or PKCS#11) signing keys and must be cryptographically distinct from the OCSP signing key — a domain-separated separation proof is enforced, so pointing both at the same key via different paths or symlinks is rejected. Demo signing may omit both (a distinct ephemeral pair is generated); configuring exactly one of the two is always an error. See [Seal Trust Policy](seal-trust.md). |
 | `seal_cert` | string | — | Path to the seal signer's certificate (PEM or DER). Required together with `seal_key`. The key/cert pair is proven with a real CMS preflight seal on every load, so a mismatched or expired replacement fails closed before publication. |
+| `seal_alg` | string | from the key | **On `main` since 0.3.1 (unreleased).** The seal algorithm: `ecdsa-p256`, `rsa-pss-sha256\|384\|512`, `rsa-pkcs1-sha256\|384\|512` or `ml-dsa-44\|65\|87`. Only an RSA key has a choice: it seals with `rsa-pss-sha256` unless this names another form. For P-256 and ML-DSA the key decides and the setting can be omitted. A value that does not fit the key fails `hoike check` and the signing pass. `[crypto] policy` applies to the result. See [CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms). |
 
 ### CertID compatibility
 
@@ -373,9 +374,11 @@ hoike validates the configuration at startup (and under `hoike check`) and exits
 | Empty, reserved, path-bearing, or duplicate `label` | *CA labels must be unique nonempty file names* |
 | `forward_to` not `https://` (and not `forward_insecure` + `http://`) | *forward_to requires https:// (or explicit forward_insecure for http://)* |
 | `forward_ca` unreadable, empty, or malformed — or set with a non-HTTPS `forward_to` | fails startup and `hoike check` |
-| Invalid `sig_alg` | *invalid sig_alg … expected one of: ecdsa-p256, ml-dsa-44, ml-dsa-65, ml-dsa-87* |
-| ML-DSA `sig_alg` with `nonce_policy = "live"` | *nonce_policy=live is not yet supported with … signing* |
+| Invalid `sig_alg` | *has invalid sig_alg … — expected one of: …* (0.3.0 listed only `ecdsa-p256` and the three ML-DSA names) |
+| ML-DSA `sig_alg` with `nonce_policy = "live"` and a demo key | *nonce_policy=live with … requires a file-based or PKCS#11 signing key (the demo live key is ecdsa-p256 only)*. 0.3.0 refused ML-DSA live signing with every key. |
 | `seal_key` or `seal_cert` configured without the other | *seal_key and seal_cert must be configured together — a half-configured seal pair is always an error* |
+| Invalid `seal_alg` (on `main` since 0.3.1) | *has invalid seal_alg … — expected one of: …* |
+| `seal_alg` without `seal_key` (on `main` since 0.3.1) | *seal_alg is set but no seal_key is configured — it selects the algorithm of a configured seal key* |
 | Production (file/PKCS#11) `signing_key` without the `seal_key` + `seal_cert` pair | *production signing requires a persistent seal_key and seal_cert pair …* |
 | Invalid `certid_compat` | *invalid certid_compat … expected one of: dual, sha256, sha1* |
 | `max_age_fraction` outside `(0, 1]` | *invalid max_age_fraction … must be in the range (0, 1]* |

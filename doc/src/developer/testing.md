@@ -1,6 +1,6 @@
 # Testing
 
-At 0.3.1 hoike has 373 tests on the default build and 427 with `--features tls,metrics,pkcs11,dogtag-sync` (345 and 394 at 0.3.0; 377 and 432 on `main` since the release), across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
+At 0.3.1 hoike has 373 tests on the default build and 427 with `--features tls,metrics,pkcs11,dogtag-sync` (345 and 394 at 0.3.0; 403 and 458 on `main` since the release), across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
 
 Passing tests establish that the code does what the tests say. They do **not** establish qualification against a live 389 DS, a hardware HSM, or power loss during a state commit — see [Delivery Status](../releases/delivery-status.md).
 
@@ -126,6 +126,12 @@ and verification:
 - Round-trip: sign with ML-DSA, bundle, load, verify
 - On `main` after the 0.3.1 tag: interoperability with OpenSSL 3.5, ML-DSA keys on a
   Kryoptic PKCS#11 token, and every RFC 9881 private-key encoding
+- On `main` after the 0.3.1 tag, ML-DSA and RSA seal keys: every seal
+  algorithm made and verified, mismatched digests and RSASSA-PSS parameters
+  refused, the policy refusals, an edge moving between seal algorithms in
+  both directions (`hoike-core/tests/seal_migration.rs`), the one-shot
+  commands and `hoike check`, and CMS interoperability with OpenSSL in both
+  directions
 
 ```sh
 cargo test -p hoike-sign -- ml_dsa
@@ -143,7 +149,7 @@ that a missing dependency cannot pass silently. The last three rows are on
 |---|---|---|
 | PKCS#11 against SoftHSM2 (`pkcs11_softhsm`) | `softhsm2`, `opensc`, `openssl` | `HOIKE_REQUIRE_SOFTHSM` |
 | PKCS#11 with ML-DSA against Kryoptic (`pkcs11_kryoptic`) | the Kryoptic module, found through `HOIKE_KRYOPTIC_MODULE` or a standard path | `HOIKE_REQUIRE_KRYOPTIC` |
-| ML-DSA against OpenSSL (in `crypto_agility`) | `openssl` 3.5 or later | `HOIKE_REQUIRE_OPENSSL_MLDSA` |
+| ML-DSA against OpenSSL, bundle seals included (in `crypto_agility`) | `openssl` 3.5 or later | `HOIKE_REQUIRE_OPENSSL_MLDSA` |
 | PostgreSQL and MariaDB mirrors (`mirror::`, with `--features mirror-postgres,mirror-mariadb`) | servers reachable at `HOIKE_TEST_PG_DSN` and `HOIKE_TEST_MY_DSN` | `HOIKE_REQUIRE_SQL_MIRRORS` |
 
 ```sh

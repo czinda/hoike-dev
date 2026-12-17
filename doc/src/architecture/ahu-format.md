@@ -122,9 +122,13 @@ octets exactly as they appear in the file. The frozen 0.1 profile:
 
 - `encapContentInfo.eContentType` is `id-data`; the content is detached
   and the reader supplies the manifest octets out of band
-- Exactly one `SignerInfo`, with SHA-256 as the digest algorithm
+- Exactly one `SignerInfo`. In 0.3.1 and earlier its digest algorithm is
+  SHA-256. On `main` since 0.3.1 the digest is bound to the signature
+  algorithm: SHA-256 for ECDSA P-256, the named SHA-2 digest for RSA, SHA-512
+  for ML-DSA (see
+  [CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms))
 - Exactly one `content-type` signed attribute (`id-data`) and exactly one
-  `message-digest` signed attribute (SHA-256 over the manifest octets);
+  `message-digest` signed attribute (that digest over the manifest octets);
   the signature is computed over the DER encoding of the signed
   attributes per RFC 5652 §5.4
 - The seal certificate is carried in `certificates`
@@ -133,7 +137,9 @@ No ahu-specific content OID is allocated: an earlier draft of this format
 used an `id-ct-ahuManifest` OID, which was never allocated, and the 0.1
 profile drops it -- the manifest is authenticated as ordinary CMS data.
 The manifest's `integrity` digests cover the index and data sections, so
-the seal binds the whole bundle transitively. The seal key must be
+the seal binds the whole bundle transitively. The set of seal algorithms
+grows without a format version change: a reader that does not know a seal's
+algorithm refuses the bundle. The seal key must be
 distinct from any OCSP response signing key. See
 [Seal Trust Policy](../operator/seal-trust.md) for the full admission
 rules.

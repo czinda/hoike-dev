@@ -27,6 +27,17 @@ hoike check --config /etc/hoike/hoike.toml
 
 > **0.3.1 (2026-12-17) is the current release.** It adds signature algorithms and a `[crypto]` policy, and it tightens two checks: a signing key that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key, now fail the signing pass instead of producing unverifiable responses; a PKCS#11 signer is probed at startup and refuses to start if the token cannot serve the configuration. Run `hoike check` with the new build before moving a signer to it, and note that `hoike check` does not load file signing keys, so a file-key or policy problem only shows at the first signing pass. A 0.3.0 binary rejects a configuration containing `[crypto]`, so remove that section before backing out. Everything else on this page applies to both 0.3.0 and 0.3.1. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
 
+> **After 0.3.1 (on `main`, not yet released): seal algorithms.** The next
+> release lets the seal key be ML-DSA or RSA as well as P-256. A deployment
+> that keeps a P-256 seal under the `compatibility` or `enterprise` policy
+> has nothing to do. Two cases need planning. `[crypto] policy` will govern
+> the seal key and refuse one outside the profile, so a signer on
+> `high-assurance`, `cnsa-1.0`, `pqc-only` or `cnsa-2.0` with a P-256 seal
+> stops signing after that upgrade until its seal key is replaced. And edges
+> on 0.3.1 or earlier refuse ML-DSA and RSA seals, so every edge is upgraded
+> before a seal changes algorithm. See
+> [Changing the seal key or algorithm](operations.md#changing-the-seal-key-or-algorithm).
+
 ## Order and procedure
 
 **Upgrade edges before signers.** A newer signer may produce a bundle an older edge cannot admit; the reverse does not happen within a format version. Roll one edge at a time, and confirm it answers before moving on:

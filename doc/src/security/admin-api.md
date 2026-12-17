@@ -155,6 +155,7 @@ population.
 | `trust_status` | `"authenticated"` when the CMS seal verifies under the configured pins/anchors and scope authorizations; `"failed"` otherwise |
 | `trust_error` | `null` on success; the failure reason when `trust_status` is `"failed"` |
 | `signer_sha256` | SHA-256 fingerprint (hex) of the DER signer certificate on authenticated input; `null` when the signer is untrusted |
+| `seal_algorithm` | On `main` since 0.3.1: the signature algorithm of the authenticated seal, for example `"ml-dsa-87"` or `"rsa-pss-sha256"`; `null` when the signer is untrusted |
 | `overall_ok` | `true` only when the seal is authenticated **and** all structural checks pass |
 
 A structurally valid but untrusted upload returns HTTP 200 with `overall_ok: false`, `trust_status: "failed"`, a `trust_error`, and a null `signer_sha256` — structure-only success never reports overall success. Malformed input returns HTTP 400. The demo admission flag (`storage.allow_unauthenticated_bundles`) cannot make this route claim authentication.

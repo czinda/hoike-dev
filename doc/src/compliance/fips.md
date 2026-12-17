@@ -10,7 +10,7 @@
 | OCSP response signing, ML-DSA | RustCrypto `ml-dsa` | No |
 | Signing through an HSM | PKCS#11 via `cryptoki` (`--features pkcs11`) | Yes, when the HSM is validated and the algorithm is in its validated boundary |
 | SHA-256 (CertID, bundle index, seal) | RustCrypto `sha2` | No |
-| ahu CMS seal | RustCrypto `cms` + `p256` / `ml-dsa` | No |
+| ahu CMS seal | RustCrypto `cms` + `p256` / `ml-dsa`. On `main` since 0.3.1 also RSA: `aws-lc-rs` (non-FIPS build) to sign, RustCrypto `rsa` to verify | No |
 | CRL signature verification | RustCrypto `p256`, `ml-dsa`; `aws-lc-rs` for RSA (non-FIPS build) | No |
 | Gossip broadcast signatures | `ed25519-dalek` | No |
 | Admin password hashing | `bcrypt` | No — bcrypt is not an approved algorithm |

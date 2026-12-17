@@ -123,9 +123,13 @@ Tests exercise the code paths. They do not establish any of the following:
   Not in this repository's gates: Dogtag/RHCS and NSS clients — those checks
   live in the cert-revocation-lab — and any vendor HSM with ML-DSA.
   Tracked in [#29](https://github.com/czinda/hoike/issues/29).
-- **ML-DSA bundle seals cannot be configured.** Seal keys are P-256 only, so
-  a deployment restricted to ML-DSA for OCSP signing still authenticates its
-  bundles to edges with an ECDSA seal.
+- **Seal keys beyond P-256 are not in a release, and not on HSMs.** In 0.3.1
+  seal keys are P-256 only, so a deployment restricted to ML-DSA for OCSP
+  signing still authenticates its bundles to edges with an ECDSA seal. ML-DSA
+  and RSA seal keys from files are on `main` since 0.3.1, tested against
+  OpenSSL's CMS, and not yet released (see
+  [CMS Seals](../compliance/cms-seals.md)). Not built: a seal key in a
+  PKCS#11 token.
   Tracked in [#30](https://github.com/czinda/hoike/issues/30).
 - **Performance at scale.** The [capacity figures](../operator/operations.md#12-capacity)
   are single-host sizing anchors, not a benchmark.

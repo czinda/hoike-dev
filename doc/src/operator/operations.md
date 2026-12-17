@@ -657,6 +657,9 @@ not to relying parties. Add the new seal certificate to each edge's
 `hoike check` on each edge that both pins load, then switch the signer. Remove
 the old pin only after no edge is serving a bundle sealed with it. Reversing
 that order fails admission on every edge at once with `reason="bundle"`.
+Moving the seal to a different algorithm is the same rotation with one more
+precondition; see
+[Changing the seal key or algorithm](#changing-the-seal-key-or-algorithm).
 
 **Expired responder certificate.** After the renewal check, the signer
 re-reads the certificate and refuses to proceed if it is outside its validity
@@ -665,6 +668,75 @@ rather than emitting responses nobody will trust. The symptom is a signer that
 logs `OCSP signing certificate has EXPIRED` and then fails each pass, an epoch
 that stops advancing (`HoikeEpochNotAdvancing`), and the budget from §1
 draining. This guard applies only where `responder_cert` is configured.
+
+### Changing the seal key or algorithm
+
+> **On `main` since 0.3.1, not yet in a release.** In 0.3.1 and earlier the
+> seal key is ECDSA P-256 and this section does not apply.
+
+The seal key may be ECDSA P-256, ML-DSA-44/65/87 or RSA
+([CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms)). Moving
+between them — P-256 to ML-DSA-87 for a post-quantum mandate, P-256 to RSA
+for a classical-only one — is a seal-key rotation. Nothing about it reaches a
+relying party: they never see the seal. What it can do is stop every edge
+admitting bundles at once, so the order matters.
+
+0. **Upgrade every edge first.** An edge on 0.3.1 or earlier verifies P-256
+   seals only. It refuses an ML-DSA or RSA seal with `seal verification
+   failed` (`reason="bundle"`), keeps serving the generation it has, and runs
+   down the outage budget from §1. Confirm the version on every edge before
+   going further; there is no setting that makes an old edge accept a new
+   algorithm.
+1. **Provision the new seal key and certificate** on the signer, without
+   configuring them yet. `openssl genpkey -algorithm ML-DSA-87` (OpenSSL 3.5
+   or later) or `-algorithm RSA -pkeyopt rsa_keygen_bits:3072` both write a
+   file hoike loads. The certificate needs the `digitalSignature` key usage;
+   with `seal_trust_anchors` it must be issued directly by a configured
+   anchor. The anchor may be of a different algorithm than the signer, so
+   the existing seal CA can issue it.
+2. **Make every edge trust both signers.** With pins: add the new
+   certificate to `seal_signer_pins` beside the old one and restart each
+   edge; `hoike check` on the edge must still report `Seal: authenticated`
+   for the bundle it is serving. With anchors and a signer issued by the same
+   CA, there is nothing to change on the edges. If you use
+   `seal_authorizations`, add an entry for the new signer's certificate
+   fingerprint for each producer/CA scope — an authorization names a
+   certificate, and the new one is a different certificate.
+3. **Switch the signer.** Set `seal_key`, `seal_cert` (and `seal_alg` for an
+   RSA key that should not use the `rsa-pss-sha256` default), then run
+   `hoike check`. It loads the key, makes a seal, verifies it against the
+   certificate, applies `[crypto] policy`, and prints the algorithm. Restart
+   the signer. The next generation is sealed with the new key at the next
+   epoch and chains to the previous one; the algorithm of an earlier
+   generation's seal plays no part in the rollback or fork checks.
+4. **Confirm on every edge** that the new generation was admitted:
+   `hoike check` prints `Seal: authenticated (ml-dsa-87, signer SHA-256: …)`,
+   and `hoike_bundle_epoch` advanced.
+5. **Remove the old pin** (and the old authorization) once every edge is
+   serving a generation sealed with the new key. Not before: an edge that
+   restarts while its committed generation is still the old seal, with only
+   the new pin configured, fails to load it. After the old pin is gone the
+   old key can no longer install anything on that edge, and a replay of an
+   old-seal generation is refused as a rollback regardless of trust.
+
+To go back, run the same sequence in the other direction; while both pins
+are in place either signer's next generation is admitted.
+
+**Policy.** `[crypto] policy` on the signer governs the seal key and refuses
+a non-conforming one before anything is signed: `cnsa-2.0` needs an
+ML-DSA-87 seal, `pqc-only` any ML-DSA seal, `cnsa-1.0` an RSA seal of at
+least 3072 bits with `seal_alg = "rsa-pss-sha384"` (or `rsa-pkcs1-sha384`),
+`high-assurance` RSA-4096 with SHA-384/512 or ML-DSA. A signer that ran one
+of those profiles with a P-256 seal on 0.3.1 stops signing after the upgrade
+until its seal is migrated — do steps 0 to 2 on the old version, then upgrade
+the signer and switch the seal in one restart. The policy remains a
+signer-side control: an edge verifies whatever seal algorithm its trusted
+signer used.
+
+**Sizes.** An ML-DSA-87 seal with its certificate is about 12 KB against
+about 0.6 KB for P-256 and 1.7 KB for RSA-3072 — once per bundle, not per
+response, so it does not matter to bundle size. Verification cost on the
+edge is one signature per load in every case.
 
 ### Signature algorithm and cryptographic policy (0.3.1)
 

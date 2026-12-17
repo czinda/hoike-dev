@@ -39,9 +39,10 @@ ECDSA P-256 only. The demo key still signs live responses with P-256 only.
 Live requests for one CA are signed one at a time, so an HSM's signing latency
 bounds that CA's nonce throughput.
 
-**What did not change.** CMS bundle seals are still P-256 or ML-DSA — that is
-all the `ahu` verifier knows — and a configured seal key is always P-256
-(see [CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms)). The dual-algorithm path (`--dual-alg`) is still
+**What did not change.** In 0.3.1 a configured seal key is always P-256 and
+the policy does not look at it. (On `main` since 0.3.1 a seal key may also be
+ML-DSA or RSA, and the policy governs it — see
+[CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms).) The dual-algorithm path (`--dual-alg`) is still
 a P-256 plus ML-DSA pairing. There is no Ed25519, Ed448 or SLH-DSA.
 
 ## Verification
@@ -254,8 +255,12 @@ What the policy is **not**:
 - **Not a compliance claim.** A profile restricts algorithms. It does not make
   a deployment CNSA or FIPS 140-3 compliant, and no provider in this build is
   a validated module. See [FIPS 140-3 Status](../compliance/fips.md).
-- **Not applied everywhere.** It does not yet govern CMS seals (P-256 or
-  ML-DSA) or CRL verification.
+- **Not applied everywhere.** In 0.3.1 it does not govern the CMS seal key
+  or CRL verification. On `main` since 0.3.1 it governs the seal key as well,
+  and refuses one outside the profile — see
+  [CMS Seals](../compliance/cms-seals.md#cryptographic-policy). A signer on
+  `high-assurance`, `cnsa-1.0`, `pqc-only` or `cnsa-2.0` with a P-256 seal
+  must replace its seal key before it moves past 0.3.1.
 
 ## Two failures that are now caught at signing time
 
@@ -316,9 +321,10 @@ against the OpenSSL command line for the nine classical algorithms, and a
 SoftHSM2-backed test that covers ECDSA on three curves and both RSA paddings
 end to end and runs in CI.
 
-On `main` since the tag the suites pass at 377 and 432. They add ML-DSA
-interoperability against OpenSSL 3.5 and a Kryoptic-backed test that covers
-ML-DSA-44, -65 and -87 on a token. All run in CI.
+On `main` since the tag the suites pass at 403 and 458. They add ML-DSA
+interoperability against OpenSSL 3.5, a Kryoptic-backed test that covers
+ML-DSA-44, -65 and -87 on a token, and ML-DSA and RSA bundle seals checked
+against OpenSSL's CMS implementation in both directions. All run in CI.
 
 > **ML-DSA key files from OpenSSL do not load in 0.3.1.** `openssl genpkey
 > -algorithm ML-DSA-65` writes the RFC 9881 `both` form, and 0.3.0 and 0.3.1

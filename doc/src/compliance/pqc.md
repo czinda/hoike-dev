@@ -243,19 +243,47 @@ Build with: `cargo build --release --features pkcs11`
 
 ## ML-DSA CMS seals
 
-**A configured seal is always ECDSA P-256.** `seal_key`, `hoike sign
---seal-key` and `ahu apply --seal-key` read P-256 keys only; given an ML-DSA
-key they stop with `unknown/unsupported algorithm OID`. An earlier version of
-this page showed `--seal-key ml-dsa-seal.key`; no release accepts that.
+**In 0.3.1 and earlier a configured seal is always ECDSA P-256.** `seal_key`,
+`hoike sign --seal-key` and `ahu apply --seal-key` read P-256 keys only;
+given an ML-DSA key they stop with `unknown/unsupported algorithm OID`. Under
+`pqc-only` or `cnsa-2.0` on those releases the OCSP responses are ML-DSA and
+the bundle seal that authenticates them to an edge is ECDSA P-256.
 
-The format and the verifier do support ML-DSA seals: `ahu` verifies one, and
-the `hoike-sign` library can produce one (`create_cms_seal` with an ML-DSA
-`SealKey`). What is missing is a way to configure it. The consequence for a
-post-quantum deployment: under `pqc-only` or `cnsa-2.0` the OCSP responses
-are ML-DSA, and the bundle seal that authenticates them to an edge is still
-ECDSA P-256.
+**On `main` since 0.3.1 (unreleased) an ML-DSA key is a seal key.** Point
+`seal_key` at an ML-DSA-44, -65 or -87 PKCS#8 file and `seal_cert` at its
+certificate. The file `openssl genpkey -algorithm ML-DSA-87` writes loads as
+it is.
 
-Seal verification dispatches on the `SignerInfo` algorithm OID. ML-DSA signs raw attribute DER (full-message mode); ECDSA uses prehash.
+```toml
+[[ca]]
+label     = "enterprise-ca"
+sig_alg   = "ml-dsa-87"
+seal_key  = "/etc/hoike/seal-ml-dsa-87.p8"
+seal_cert = "/etc/hoike/seal-ml-dsa-87.pem"
+```
+
+- **Encoding.** Pure ML-DSA with an empty context over the DER signed
+  attributes, with SHA-512 as the manifest digest (RFC 9882). The reader also
+  accepts SHA-256, the form the library produced before.
+- **Policy.** `pqc-only` requires an ML-DSA seal and `cnsa-2.0` an ML-DSA-87
+  seal, and both refuse anything else. A signer that ran one of them on 0.3.1
+  with a P-256 seal stops signing after the upgrade until its seal key is
+  replaced. Under any policy, `hoike check` warns when `sig_alg` is ML-DSA
+  and the seal is classical.
+- **Edges first.** An edge on 0.3.1 or earlier refuses an ML-DSA seal and
+  keeps serving the generation it has. Upgrade every edge before the signer
+  changes its seal, then follow
+  [Changing the seal key or algorithm](../operator/operations.md#changing-the-seal-key-or-algorithm).
+- **Size.** An ML-DSA-87 seal with its certificate is about 12 KB, against
+  about 0.6 KB for P-256. It is stored once per bundle.
+- **Tested against OpenSSL 3.5.** `openssl cms -verify` accepts the ML-DSA
+  seals hoike writes, the `ahu` reader verifies the ones `openssl cms -sign`
+  makes, and one of the repository's golden vectors is an ML-DSA-87 seal made
+  by OpenSSL.
+- **Not built.** A seal key in a PKCS#11 token. The seal key is a file even
+  when the OCSP signing key is on an HSM.
+
+[CMS Seals](./cms-seals.md) has the full algorithm table, RSA included.
 
 ## Test coverage
 

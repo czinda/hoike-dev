@@ -138,6 +138,23 @@ not take the writer lock, so it can run alongside a serving process.
    fingerprint and each scope's epoch and completeness. A missing or
    rejected bundle is reported with the path that was looked for.
 
+On `main` since 0.3.1 two things are added. The bundle line names the seal
+algorithm, as in `Seal: authenticated (ecdsa-p256, signer SHA-256: …)`. And
+on a signer, each CA with a `seal_key` gets a seal-key check: the key is
+loaded, a seal is made and verified against `seal_cert`, and `[crypto]
+policy` is applied. A failure there makes `hoike check` exit non-zero. It
+also warns when `sig_alg` is ML-DSA and the seal key is classical.
+
+```text
+  ── Seal Key (enterprise-ca) ──
+    seal_alg:  rsa-pss-sha384
+    Key:       rsa (3072 bits)
+    Signer SHA-256: …
+    Policy:    cnsa-1.0 — allowed
+    Self-test: seal made and verified against seal_cert
+    Status:    OK
+```
+
 Exit code 0 on success, non-zero on failure. Three things to know:
 
 - It **fails until a bundle exists**, so it is a pre-flight check, not a
@@ -202,8 +219,9 @@ hoike sign --ca <LABEL> --crl <FILE> [OPTIONS]
 | `--good-serials <FILE>` | No | -- | File of hex serial numbers to mark as good |
 | `--issuer-name-b64 <B64>` | No | derived from `--issuer` | Base64-encoded DER issuer name for correct CertID hashes |
 | `--issuer-key-b64 <B64>` | No | derived from `--issuer` | Base64-encoded issuer public key bytes |
-| `--seal-key <FILE>` | No | -- | PKCS#8 PEM/DER P-256 seal key, paired with `--seal-cert` or omitted entirely. Required for production signing keys; must be distinct from the signing key |
+| `--seal-key <FILE>` | No | -- | PKCS#8 PEM/DER seal key (ECDSA P-256; on `main` since 0.3.1 also ML-DSA or RSA), paired with `--seal-cert` or omitted entirely. Required for production signing keys; must be distinct from the signing key |
 | `--seal-cert <FILE>` | No | -- | PEM or DER seal certificate matching `--seal-key` |
+| `--seal-alg <ALG>` | No | from the key | On `main` since 0.3.1. Seal algorithm for an RSA `--seal-key`: `rsa-pss-sha256` (default), `rsa-pss-sha384\|512` or `rsa-pkcs1-sha256\|384\|512`. Requires `--seal-key` |
 | `--dual-alg <ALG>` | No | -- | Produce a dual-algorithm bundle alongside `--sig-alg` (e.g., `ml-dsa-87`) |
 | `--pq-signing-key <FILE>` | No | -- | PKCS#8 PEM/DER PQ signing key file (required with `--dual-alg`) |
 
