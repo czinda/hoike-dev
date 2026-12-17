@@ -10,11 +10,45 @@ Status words on this page describe *implementation*, never production
 qualification or any certification. [Delivery Status](./delivery-status.md)
 separates what is built from what is qualified.
 
-## 0.3.1 — merged to `main`, not yet tagged
+## On `main` since 0.3.1 (unreleased)
 
-**There is no 0.3.1 release.** The workspace version on `main` is 0.3.1 and
-its changelog section is dated 2026-12-17, but no tag, archive or image
-exists; every download is still 0.3.0. To run it, build `main` from source.
+Merged after the `v0.3.1` tag, so **not in the 0.3.1 archives or image**. The
+upstream changelog files these under its 0.3.1 heading; the tag predates
+them. To use them now, build `main` from source.
+
+- **ML-DSA signing keys written by OpenSSL load.** `openssl genpkey -algorithm
+  ML-DSA-65` writes the private key in the `both` form of RFC 9881 §6 (the
+  32-byte seed and the expanded key together). 0.3.0 and 0.3.1 read only the
+  bare `seed` form and refuse that file with `key does not contain a valid
+  ML-DSA-44, ML-DSA-65, or ML-DSA-87 PKCS#8 private key`. On `main` both forms
+  load, for batch signing, live nonce signing and `hoike sign
+  --pq-signing-key`. With the `both` form the seed must derive the expanded
+  key stored beside it. A file holding only the expanded key (OpenSSL's
+  `priv-only`) is still refused, because no seed can be recovered from it,
+  and the error now says so.
+- **ML-DSA is tested against independent implementations.** A new CI job
+  (`pqc`, Debian 13) checks ML-DSA-44/65/87 against OpenSSL 3.5: OpenSSL
+  generates the keys and certificates, hoike signs, and `openssl ocsp`
+  verifies every response, batch and live nonce; hoike authenticates ML-DSA
+  CRLs OpenSSL signed and rejects an altered one. The same job runs the
+  PKCS#11 provider against Kryoptic 1.5.5, a software token with
+  `CKM_ML_DSA`, with P-256, P-384 and RSA keys repeated there as a second
+  PKCS#11 implementation beside SoftHSM2.
+- **The PostgreSQL and MariaDB mirror tests run.** The ten live-database
+  tests had never run in CI. A new job (`sql-mirrors`) runs them against
+  PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4, and fails if any is
+  skipped. Both new jobs gate image publication.
+- Tests: 377 on default features, 432 with `tls,metrics,pkcs11,dogtag-sync`.
+
+Two things this work established that are still open: no command or
+configuration can produce an ML-DSA CMS seal, so a `pqc-only` deployment
+still seals with ECDSA P-256; and vendor HSMs, a live 389 DS and the SQL
+backends over TLS remain unqualified.
+
+## 0.3.1 — 2026-12-17
+
+Released as tag `v0.3.1`: four archives and `ghcr.io/czinda/hoike:0.3.1`.
+See [Release Artifacts](./artifacts.md) for what was run against them.
 
 ### Cryptographic agility
 
@@ -61,15 +95,15 @@ reference is [Signature Algorithms and Crypto Policy](../operator/crypto-policy.
   against the signature algorithm instead of assuming P-256.
 
 Tests: 373 on default features, 427 with `tls,metrics,pkcs11,dogtag-sync`,
-including a SoftHSM2-backed PKCS#11 test in CI. Hardware ML-DSA and vendor
-HSMs are not exercised. The policy does not yet govern CMS seals or CRL
+including a SoftHSM2-backed PKCS#11 test in CI. At the tag, ML-DSA on a token
+and vendor HSMs are not exercised. The policy does not yet govern CMS seals or CRL
 verification, and `hoike check` does not evaluate it for file keys.
 
 ### Fixes from running the 0.3.0 artifacts
 
-Merged to `main` in [czinda/hoike#6](https://github.com/czinda/hoike/pull/6) and
-recorded under 0.3.1 in the changelog. None changes how the responder answers, and none
-is in the 0.3.0 artifacts.
+Merged in [czinda/hoike#6](https://github.com/czinda/hoike/pull/6) and released
+in 0.3.1. None changes how the responder answers, and none is in the 0.3.0
+artifacts.
 
 - **Licence texts ship with the binaries.** Release archives add `LICENSE`,
   `LICENSE-APACHE`, `LICENSE-MIT`, `THIRD-PARTY-LICENSES.md`, `README.md` and
@@ -99,8 +133,7 @@ is in the 0.3.0 artifacts.
   `validity_secs` minus the age of the newest CRL, and `validity_secs` must
   exceed the CA's CRL publication interval. Behaviour is unchanged since
   0.3.0; only the documentation was wrong. See the
-  [Operations Runbook](../operator/operations.md#1-the-one-number-the-signer-outage-budget)
-  (proposed in [czinda/hoike#9](https://github.com/czinda/hoike/pull/9)).
+  [Operations Runbook](../operator/operations.md#1-the-one-number-the-signer-outage-budget).
 
 Two defects were found while checking this site against the binaries and are
 **open**: an unrecognised `server.mode` is accepted and runs serving-only, so

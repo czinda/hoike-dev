@@ -8,14 +8,14 @@ hoike produces two binaries:
 | `ahu` | Bundle inspection, verification, diffing, patching |
 
 There are three ways to get them: a release archive, the container image, or
-a source build. The current release is **0.3.0**.
+a source build. The current release is **0.3.1**.
 
 ## Release archive
 
 Each release attaches four archives, each with a `.sha256` beside it:
 
 ```sh
-V=v0.3.0
+V=v0.3.1
 T=x86_64-unknown-linux-gnu     # or aarch64-unknown-linux-gnu,
                                #    x86_64-unknown-linux-musl,
                                #    aarch64-apple-darwin
@@ -29,15 +29,14 @@ sudo install -m 755 hoike ahu /usr/local/bin/
 Verify the installation:
 
 ```sh
-hoike --version     # hoike 0.3.0
-ahu --version       # ahu 0.3.0
+hoike --version     # hoike 0.3.1
+ahu --version       # ahu 0.3.1
 ```
 
 **Pick the archive deliberately.** The `-gnu` archives need glibc 2.38 or
 later, so they do not start on RHEL 9, Debian 12 or Ubuntu 22.04. The musl
 archive runs on any x86_64 Linux but cannot sign through a PKCS#11 HSM.
-[Release Artifacts](../releases/artifacts.md) has the full table and the
-known issues in the 0.3.0 artifacts.
+[Release Artifacts](../releases/artifacts.md) has the full table.
 
 Released binaries are built with the shipped feature set (below), so they
 include admin TLS, Prometheus metrics, PKCS#11, the 389 DS source and the
@@ -46,7 +45,7 @@ embedded web UI.
 ## Container image
 
 ```sh
-podman pull ghcr.io/czinda/hoike:0.3.0
+podman pull ghcr.io/czinda/hoike:0.3.1
 ```
 
 The image is `linux/amd64` only, runs as **uid 65532** with no shell, and
@@ -62,13 +61,13 @@ mkdir -p state bundles && sudo chown -R 65532:65532 state
 podman run --rm \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.0 init-state --config /etc/hoike/hoike.toml
+  ghcr.io/czinda/hoike:0.3.1 init-state --config /etc/hoike/hoike.toml
 
 podman run -d --name hoike -p 2560:2560 \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./bundles:/var/lib/hoike/bundles:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.0
+  ghcr.io/czinda/hoike:0.3.1
 ```
 
 The configuration must point `storage.bundle_dir` at
@@ -150,6 +149,8 @@ Measured sizes (0.3.0, release profile, stripped, x86-64 Linux):
 |---|---|---|
 | `hoike` | 12.9 MB | 19.4 MB |
 | `ahu` | 3.1 MB | 3.1 MB |
+
+The released 0.3.1 x86-64 binaries are 19.5 MB (`hoike`) and 5.8 MB (`ahu`).
 
 The release profile uses thin LTO, a single codegen unit and
 `panic = "abort"`, so a panicking signer crashes cleanly rather than unwinding

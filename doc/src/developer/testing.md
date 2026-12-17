@@ -1,6 +1,6 @@
 # Testing
 
-At 0.3.0 hoike has 345 tests on the default build and 394 with `--features tls,metrics,pkcs11,dogtag-sync`, across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
+At 0.3.1 hoike has 373 tests on the default build and 427 with `--features tls,metrics,pkcs11,dogtag-sync` (345 and 394 at 0.3.0; 377 and 432 on `main` since the release), across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
 
 Passing tests establish that the code does what the tests say. They do **not** establish qualification against a live 389 DS, a hardware HSM, or power loss during a state commit — see [Delivery Status](../releases/delivery-status.md).
 
@@ -128,6 +128,25 @@ and verification:
 ```sh
 cargo test -p hoike-sign -- ml_dsa
 ```
+
+### Tests that need outside software
+
+Some tests need software that is not always present, and skip with a note
+when it is missing. Each has a variable that turns the skip into a failure,
+which CI sets. The Kryoptic, OpenSSL ML-DSA and SQL-mirror rows are on `main`
+since 0.3.1.
+
+| Tests | Need | Must-run variable |
+|---|---|---|
+| PKCS#11 against SoftHSM2 (`pkcs11_softhsm`) | `softhsm2`, `opensc`, `openssl` | `HOIKE_REQUIRE_SOFTHSM` |
+| PKCS#11 with ML-DSA against Kryoptic (`pkcs11_kryoptic`) | the Kryoptic module (`HOIKE_KRYOPTIC_MODULE` or a standard path) | `HOIKE_REQUIRE_KRYOPTIC` |
+| ML-DSA against OpenSSL (`crypto_agility`) | `openssl` 3.5 or later | `HOIKE_REQUIRE_OPENSSL_MLDSA` |
+| PostgreSQL and MariaDB mirrors (`mirror::`, features `mirror-postgres,mirror-mariadb`) | servers reachable at `HOIKE_TEST_PG_DSN` and `HOIKE_TEST_MY_DSN` | `HOIKE_REQUIRE_SQL_MIRRORS` |
+
+In CI the `pqc` job (Debian 13, OpenSSL 3.5, Kryoptic 1.5.5) runs the two
+ML-DSA rows, and the `sql-mirrors` job runs the ten live-database tests
+against PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4. Both gate image
+publication.
 
 ## Test data and fixtures
 

@@ -66,7 +66,7 @@ Under systemd, stdout lands in journald; with the shipped units, read it with `j
 
 ### PKCS#11 events (0.3.1)
 
-Not in the 0.3.0 release. 0.3.1 (merged to `main`, not yet tagged) adds three
+Added in 0.3.1 (not in 0.3.0): three
 events from the PKCS#11 provider, all at info:
 
 | `event` | Meaning |

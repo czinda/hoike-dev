@@ -668,8 +668,7 @@ draining. This guard applies only where `responder_cert` is configured.
 
 ### Signature algorithm and cryptographic policy (0.3.1)
 
-These settings arrive in 0.3.1, which is merged to `main` and not yet tagged;
-the 0.3.0 artifacts do not have them.
+These settings arrive in 0.3.1; the 0.3.0 artifacts do not have them.
 [Signature Algorithms and Crypto Policy](./crypto-policy.md) is the reference
 for which `sig_alg` values, key types and policy profiles exist. This is what
 changing them does to a running deployment.

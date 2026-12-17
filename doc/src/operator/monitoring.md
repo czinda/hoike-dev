@@ -23,8 +23,8 @@ It is separate from the OCSP port and the admin API, unauthenticated by
 design, and should be bound to a private interface (or wrapped in
 `[server.metrics_tls]` with a client CA).
 
-Metrics need a binary built with the `metrics` feature. Every published 0.3.0
-archive and the container image have it. A binary built with cargo's defaults
+Metrics need a binary built with the `metrics` feature. Every published archive since 0.3.0
+and the container image have it. A binary built with cargo's defaults
 does not, and **`hoike check` and `hoike serve` refuse a configured
 `metrics_listen` in such a build** rather than binding a port that answers
 every scrape with HTTP 503, which is what releases before 0.3.0 did.

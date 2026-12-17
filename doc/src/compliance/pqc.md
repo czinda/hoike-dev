@@ -183,6 +183,11 @@ hoike query --url http://localhost:2560 --serial 0A1B2C \
   --issuer-name-b64 ... --issuer-key-b64 ... --prefer ml-dsa-87
 ```
 
+> **ML-DSA key file format.** 0.3.0 and 0.3.1 load an ML-DSA PKCS#8 key only
+> in the bare `seed` form of RFC 9881. The file `openssl genpkey -algorithm
+> ML-DSA-87` writes by default (the `both` form) is refused. Loading both
+> forms is fixed on `main` after the 0.3.1 tag and is not yet in a release.
+
 The bundle index uses a discriminator field (bytes 46-47 of each 48-byte index record) to distinguish algorithm variants. Binary search with `binary_search_preferred` resolves the best match for the client's preference list.
 
 ## PKCS#11 ML-DSA

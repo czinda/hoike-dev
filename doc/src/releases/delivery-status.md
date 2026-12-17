@@ -4,13 +4,13 @@ hoike's design document describes a target architecture. Not all of it is
 built, and not everything built has been qualified against the systems it
 targets. This page is the short, current version of the project's
 [delivery gap analysis](https://github.com/czinda/hoike/blob/main/docs/delivery-gap-analysis-2026-12-15.md)
-(2026-12-15, updated through the 0.3.0 release): what was delivered, what was
+(2026-12-15, updated through the 0.3.1 release): what was delivered, what was
 found afterwards, and what is still open.
 
-**After 0.3.0.** Cryptographic agility (RSA, P-384 and P-521 signing on file
-keys and HSMs, a `[crypto]` policy, a PKCS#11 token probe in `hoike check`) is
-merged to `main` as 0.3.1 and **not yet tagged** — it is in no published
-artifact. See [Release Notes](./release-notes.md) and
+**0.3.1 (2026-12-17).** Cryptographic agility (RSA, P-384 and P-521 signing on
+file keys and HSMs, a `[crypto]` policy, a PKCS#11 token probe in
+`hoike check`) is released as 0.3.1, along with the fixes found by running the
+0.3.0 artifacts. See [Release Notes](./release-notes.md) and
 [Signature Algorithms and Crypto Policy](../operator/crypto-policy.md).
 
 "Implemented" on this site means the code exists and its tests pass. It never
@@ -52,9 +52,9 @@ means qualified in production, and it is not a certification claim.
 
 | Finding | Status |
 |---|---|
-| C14 — the `-gnu` archives need glibc 2.38 | **Decided: the floor stays at 2.38.** Documented and gated in CI for the next release. See [Release Artifacts](./artifacts.md). |
+| C14 — the `-gnu` archives need glibc 2.38 | **Decided: the floor stays at 2.38.** Documented, and gated in CI since 0.3.1. See [Release Artifacts](./artifacts.md). |
 | C15 — the musl archive cannot sign through PKCS#11 | Inherent; documented. |
-| C16 — no licence texts in the archives or the image | Fixed for the next release. |
+| C16 — no licence texts in the archives or the image | **Fixed in 0.3.1.** The archives and the image carry them. |
 
 ## Open defects
 
@@ -64,6 +64,7 @@ means qualified in production, and it is not a certification claim.
 | C12 — a revoked serial repeated in `--good-serials` with different zero-padding yields a duplicate entry key | `hoike sign` succeeds; the bundle is rejected at load. Safe, but detected on the wrong side of an air gap. | Use the CA's own hex form; run `hoike check` on the bundle before transfer. |
 | C17 — an unrecognised `server.mode` is accepted | Only `signer` and `combined` enable signing; any other string, including a typo of either, validates and runs serving-only. A signer misconfigured this way never produces a generation, and its last bundle ages out. Found while checking this site against 0.3.0. | Read the `Mode:` line of `hoike check`; alert on bundle age ([Monitoring](../operator/monitoring.md)). |
 | C18 — `hoike check` does not load file signing keys (0.3.1) | A `[crypto]` policy violation, or a file key that does not match `sig_alg`, passes `hoike check`; the node then exits at its first signing pass — a combined node stops serving too. PKCS#11 keys are probed and do fail the check. | Treat the restart as the test; tighten policy last ([runbook §11](../operator/operations.md#signature-algorithm-and-cryptographic-policy-031)). |
+| ML-DSA key files in OpenSSL's default encoding do not load (0.3.0, 0.3.1) | `openssl genpkey -algorithm ML-DSA-65` writes the RFC 9881 `both` form; the released binaries read only the bare `seed` form and refuse the file. **Fixed on `main`** after the 0.3.1 tag; not yet in a release. | Write the key in seed form, or build `main`. |
 | D2 (remainder) — the RPM spec is unbuilt | The spec is reviewed, not built or installed on RHEL 9. | Treat it as a starting point. |
 | B4 — pre-release dependencies on trust paths | `cms` is a release candidate; PatternFly is a prerelease. | None needed operationally. |
 
@@ -89,10 +90,14 @@ Tests exercise the code paths. They do not establish any of the following:
 
 - **Live 389 DS.** The four change feeds have not been run against a real
   directory server.
-- **PostgreSQL and MariaDB mirror backends** against live servers. Neither has
-  a TLS connector yet.
-- **A hardware HSM.** In this repository's tests and in the 0.3.0 release
-  verification, PKCS#11 was exercised against SoftHSM2 — a software token.
+- **PostgreSQL and MariaDB mirror backends over TLS.** Neither has a TLS
+  connector yet. On `main` since 0.3.1 the ten live-database tests run in CI
+  against PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4, over cleartext; at
+  the 0.3.1 tag they had never run.
+- **A hardware HSM.** In this repository's tests and in the 0.3.0 and 0.3.1
+  release verification, PKCS#11 was exercised against SoftHSM2 — a software
+  token. On `main` since 0.3.1, CI also runs the provider against Kryoptic,
+  including ML-DSA keys on the token.
   The separate [cert-revocation-lab](https://github.com/czinda/cert-revocation-lab)
   runs hoike against Kryoptic, also software. No vendor HSM is in any gate.
 - **Power-loss durability** of the state store.

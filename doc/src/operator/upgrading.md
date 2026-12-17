@@ -19,13 +19,13 @@ the [migration contract](https://github.com/czinda/hoike/blob/main/docs/review-r
 Start by running the new binary against your existing configuration:
 
 ```sh
-hoike --version      # hoike 0.3.0
+hoike --version      # hoike 0.3.1
 hoike check --config /etc/hoike/hoike.toml
 ```
 
 `hoike check` is read-only; it never creates or changes state. Every change below is visible to it.
 
-> **0.3.1 is merged to `main` and not yet tagged.** It adds signature algorithms and a `[crypto]` policy, and it tightens two checks: a signing key that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key, now fail the signing pass instead of producing unverifiable responses; a PKCS#11 signer is probed at startup and refuses to start if the token cannot serve the configuration. Run `hoike check` with the new build before moving a signer to it. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
+> **0.3.1 (2026-12-17) is the current release.** It adds signature algorithms and a `[crypto]` policy, and it tightens two checks: a signing key that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key, now fail the signing pass instead of producing unverifiable responses; a PKCS#11 signer is probed at startup and refuses to start if the token cannot serve the configuration. Run `hoike check` with the new build before moving a signer to it, and note that `hoike check` does not load file signing keys, so a file-key or policy problem only shows at the first signing pass. A 0.3.0 binary rejects a configuration containing `[crypto]`, so remove that section before backing out. Everything else on this page applies to both 0.3.0 and 0.3.1. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
 
 ## Order and procedure
 

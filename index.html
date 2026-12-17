@@ -504,14 +504,13 @@
         <a href="https://github.com/czinda/hoike" class="btn btn-secondary">View on GitHub</a>
       </div>
       <p class="hero-desc" style="font-size:0.95rem;margin-top:1.5rem;">
-        Current release: <a href="/doc/releases/release-notes.html"><strong>0.3.0</strong></a>
+        Current release: <a href="/doc/releases/release-notes.html"><strong>0.3.1</strong></a>
         &mdash; release archives for four targets, a tested container image,
         and an <a href="/doc/operator/operations.html">operations runbook</a>.
         <a href="/doc/releases/delivery-status.html">What is and is not built &rarr;</a>
       </p>
       <p class="hero-desc" style="font-size:0.95rem;margin-top:-1rem;">
-        Merged and awaiting a tag: <strong>0.3.1</strong> &mdash; RSA, P-384 and
-        P-521 signing on file keys and HSMs, and a
+        New in 0.3.1: RSA, P-384 and P-521 signing on file keys and HSMs, and a
         <a href="/doc/operator/crypto-policy.html">crypto policy</a>.
       </p>
       <blockquote class="hero-metaphor">
@@ -674,7 +673,7 @@
           <h3>Admin API &amp; Web UI</h3>
           <p>REST admin API with RBAC (Administrator / Operator / Viewer). React +
              PatternFly 6 dashboard for bundle management, CA status, signing, and
-             OCSP query. Embedded in every 0.3.0 release archive and in the
+             OCSP query. Embedded in every release archive since 0.3.0 and in the
              container image.</p>
         </div>
         <div class="feature-card">
@@ -687,7 +686,7 @@
         </div>
         <div class="feature-card">
           <h3>Crypto Agility (0.3.1)</h3>
-          <p>Merged to <code>main</code>, not yet in a release: OCSP signing
+          <p>Released in 0.3.1: OCSP signing
              with RSA (PKCS#1 v1.5 and PSS), P-384 and P-521 on file keys and
              PKCS#11 tokens, a <code>[crypto]</code> policy with CNSA-style
              profiles, and a token probe in <code>hoike check</code>. A
@@ -696,9 +695,10 @@
         </div>
         <div class="feature-card">
           <h3>Release Artifacts</h3>
-          <p>0.3.0 ships checksummed archives for x86-64 and arm64 Linux
+          <p>0.3.1 ships checksummed archives for x86-64 and arm64 Linux
              (glibc), static x86-64 musl, and Apple silicon, built with TLS,
-             metrics, PKCS#11, the Dogtag adapter and the web UI. The container
+             metrics, PKCS#11, the Dogtag adapter and the web UI, with licence texts
+             alongside. The container
              image that is published is the exact image CI started, queried and
              scanned. <a href="/doc/releases/artifacts.html">Which artifact runs where &rarr;</a></p>
         </div>
@@ -799,7 +799,7 @@
   <section class="stats-callout">
     <div class="container">
       <div class="stats-number">8</div>
-      <p class="stats-label">RFCs and standards. 394 tests. 20 conformance assertions.</p>
+      <p class="stats-label">RFCs and standards. 427 tests. 20 conformance assertions.</p>
       <p class="stats-desc">
         Full OCSP protocol with pre-signed response production, HTTP caching profile,
         nonce handling rules, and AIA discovery. Every protocol claim is backed by
@@ -833,25 +833,25 @@
         <div class="quickstart-card">
           <p class="qs-label">Container</p>
           <code><span class="comment"># linux/amd64, distroless, runs as uid 65532</span>
-<span class="cmd">podman pull</span> <span class="flag">ghcr.io/czinda/hoike:0.3.0</span>
+<span class="cmd">podman pull</span> <span class="flag">ghcr.io/czinda/hoike:0.3.1</span>
 
 <span class="comment"># State is never created implicitly: initialize once</span>
 <span class="cmd">podman run</span> --rm \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.0 <span class="flag">init-state</span> \
+  ghcr.io/czinda/hoike:0.3.1 <span class="flag">init-state</span> \
   --config /etc/hoike/hoike.toml
 
 <span class="cmd">podman run</span> -d -p <span class="flag">2560</span>:2560 \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./bundles:/var/lib/hoike/bundles:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.0</code>
+  ghcr.io/czinda/hoike:0.3.1</code>
         </div>
         <div class="quickstart-card">
           <p class="qs-label">Release archive</p>
           <code><span class="comment"># Also: aarch64 gnu, x86_64 musl, aarch64 macOS</span>
-V=<span class="flag">v0.3.0</span>; T=<span class="flag">x86_64-unknown-linux-gnu</span>
+V=<span class="flag">v0.3.1</span>; T=<span class="flag">x86_64-unknown-linux-gnu</span>
 B=https://github.com/czinda/hoike/releases
 
 <span class="cmd">curl</span> -fLO $B/download/$V/hoike-$V-$T.tar.gz
@@ -859,13 +859,13 @@ B=https://github.com/czinda/hoike/releases
 <span class="cmd">sha256sum</span> -c hoike-$V-$T.tar.gz.sha256
 <span class="cmd">tar</span> -xzf hoike-$V-$T.tar.gz
 
-<span class="cmd">./hoike</span> <span class="flag">--version</span>    <span class="comment"># hoike 0.3.0</span>
+<span class="cmd">./hoike</span> <span class="flag">--version</span>    <span class="comment"># hoike 0.3.1</span>
 <span class="comment"># gnu archives need glibc 2.38+; musl is static</span></code>
         </div>
         <div class="quickstart-card">
           <p class="qs-label">Build from source</p>
           <code><span class="cmd">git clone</span> <span class="flag">https://github.com/czinda/hoike</span>
-<span class="cmd">cd</span> hoike &amp;&amp; <span class="cmd">git checkout</span> <span class="flag">v0.3.0</span>
+<span class="cmd">cd</span> hoike &amp;&amp; <span class="cmd">git checkout</span> <span class="flag">v0.3.1</span>
 
 <span class="comment"># Default features: no TLS, metrics, HSM or UI</span>
 <span class="cmd">cargo build</span> --release --locked

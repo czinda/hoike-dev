@@ -7,7 +7,7 @@ const checks = [
   ['/doc/quickstart/install.html', 'Installation'],
   ['/doc/operator/configuration.html', 'Configuration'],
   ['/doc/operator/operations.html', 'Operations Runbook'],
-  ['/doc/releases/release-notes.html', '0.3.0'],
+  ['/doc/releases/release-notes.html', '0.3.1'],
   ['/api/', 'Rust API reference'],
   ['/api/ahu/index.html', 'BundleBuilder'],
 ];
