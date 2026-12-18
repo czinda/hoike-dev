@@ -99,7 +99,7 @@ rather than a development build:
   key and once with an RSA 3072 key (`--seal-alg rsa-pss-sha384`).
   `ahu verify` authenticated both against a pinned seal certificate, reported
   the algorithm and manifest digest, and refused the bundle under a different
-  pin. The 0.3.0 `hoike` cannot load either seal key.
+  pin. Releases up to 0.3.1 cannot load either seal key.
 
 See [CMS Seals](../compliance/cms-seals.md) and
 [Post-Quantum Signing](../compliance/pqc.md#ml-dsa-key-files).
