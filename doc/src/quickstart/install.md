@@ -152,7 +152,7 @@ Measured sizes (0.3.0, release profile, stripped, x86-64 Linux):
 | `hoike` | 12.9 MB | 19.4 MB |
 | `ahu` | 3.1 MB | 3.1 MB |
 
-The released 0.3.1 x86-64 binaries are 19.5 MB (`hoike`) and 5.8 MB (`ahu`).
+The released 0.3.2 x86-64 binaries are 19.7 MB (`hoike`) and 6.0 MB (`ahu`).
 
 The release profile uses thin LTO, a single codegen unit and
 `panic = "abort"`, so a panicking signer crashes cleanly rather than unwinding

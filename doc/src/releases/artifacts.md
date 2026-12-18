@@ -4,18 +4,20 @@ Every tagged release publishes four binary archives and one container image.
 This page says what each one is, how to verify it, and — because the answer is
 not "any of them" — which one runs on which host.
 
-The current release is **0.3.1** (tag `v0.3.1`, 2026-12-17):
-[github.com/czinda/hoike/releases/tag/v0.3.1](https://github.com/czinda/hoike/releases/tag/v0.3.1).
+The current release is **0.3.2** (tag `v0.3.2`, 2026-12-17):
+[github.com/czinda/hoike/releases/tag/v0.3.2](https://github.com/czinda/hoike/releases/tag/v0.3.2).
+The sizes, digests and results on this page were read from the published
+0.3.2 artifacts after the release.
 
 ## What is published
 
 | Artifact | Download | Contents |
 |---|---|---|
-| `hoike-v0.3.1-x86_64-unknown-linux-gnu.tar.gz` | 10.3 MB | `hoike` (19.5 MB) and `ahu` (5.8 MB), dynamically linked against glibc |
-| `hoike-v0.3.1-aarch64-unknown-linux-gnu.tar.gz` | 9.7 MB | `hoike` (16.6 MB) and `ahu` (4.4 MB), dynamically linked against glibc |
-| `hoike-v0.3.1-x86_64-unknown-linux-musl.tar.gz` | 10.5 MB | `hoike` (19.6 MB) and `ahu` (5.9 MB), statically linked |
-| `hoike-v0.3.1-aarch64-apple-darwin.tar.gz` | 9.2 MB | `hoike` (15.4 MB) and `ahu` (4.2 MB) for macOS on Apple silicon |
-| `ghcr.io/czinda/hoike:0.3.1` | — | Container image, `linux/amd64` only |
+| `hoike-v0.3.2-x86_64-unknown-linux-gnu.tar.gz` | 10.5 MB | `hoike` (19.7 MB) and `ahu` (6.0 MB), dynamically linked against glibc |
+| `hoike-v0.3.2-aarch64-unknown-linux-gnu.tar.gz` | 10.0 MB | `hoike` (16.8 MB) and `ahu` (4.6 MB), dynamically linked against glibc |
+| `hoike-v0.3.2-x86_64-unknown-linux-musl.tar.gz` | 10.7 MB | `hoike` (19.9 MB) and `ahu` (6.2 MB), statically linked |
+| `hoike-v0.3.2-aarch64-apple-darwin.tar.gz` | 9.4 MB | `hoike` (15.5 MB) and `ahu` (4.4 MB) for macOS on Apple silicon |
+| `ghcr.io/czinda/hoike:0.3.2` | — | Container image, `linux/amd64` only |
 
 Each archive has a `.sha256` file beside it, and from 0.3.1 also holds
 `LICENSE`, `LICENSE-APACHE`, `LICENSE-MIT`, `THIRD-PARTY-LICENSES.md`,
@@ -26,18 +28,18 @@ and metrics TLS, the Prometheus listener, the 389 DS source, PKCS#11 support
 and the embedded web UI. (0.2.0 was built with cargo's defaults and had none
 of them; see the [Release Notes](./release-notes.md).)
 
-`ahu` is larger than in 0.3.0 (5.8 MB against 3.1 MB on x86_64) because it
-now links AWS-LC to verify RSA and the larger ECDSA curves.
+`ahu` has linked AWS-LC since 0.3.1, to verify RSA and the larger ECDSA
+curves; that is why it is 6.0 MB on x86_64 against 3.1 MB in 0.3.0.
 
 ## Verifying a download
 
 ```bash
-curl -LO https://github.com/czinda/hoike/releases/download/v0.3.1/hoike-v0.3.1-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://github.com/czinda/hoike/releases/download/v0.3.1/hoike-v0.3.1-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum --check hoike-v0.3.1-x86_64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf hoike-v0.3.1-x86_64-unknown-linux-gnu.tar.gz
-./hoike --version      # hoike 0.3.1
-./ahu --version        # ahu 0.3.1
+curl -LO https://github.com/czinda/hoike/releases/download/v0.3.2/hoike-v0.3.2-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/czinda/hoike/releases/download/v0.3.2/hoike-v0.3.2-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum --check hoike-v0.3.2-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf hoike-v0.3.2-x86_64-unknown-linux-gnu.tar.gz
+./hoike --version      # hoike 0.3.2
+./ahu --version        # ahu 0.3.2
 ```
 
 The archive unpacks into the current directory: the two binaries and the six
@@ -53,13 +55,13 @@ release page.
 
 ## Which archive runs where
 
-The table records what was actually run against the 0.3.1 artifacts. Where a
+The table records what was actually run against the 0.3.2 artifacts. Where a
 cell was not run, it says so.
 
 | Artifact | Runs on | PKCS#11 (HSM) signing |
 |---|---|---|
-| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | glibc **2.38 or later**: RHEL 10 / AlmaLinux 10, Debian 13, Ubuntu 24.04 and newer. **Not** RHEL 9 (glibc 2.34), Debian 12 (2.36) or Ubuntu 22.04 (2.35), where it exits with `version 'GLIBC_2.38' not found`. Run on x86_64; the aarch64 floor is read from the binary. | Yes: the x86_64 archive passed the `hoike check` token probe and signed bundles through SoftHSM2 with an RSA 3072 key (`rsa-pss-sha384`), an RSA 4096 key (`rsa-pkcs1-sha512`) and a P-384 key (`ecdsa-p384`); `ahu verify --entries` accepted each. aarch64 is the same build, not run. |
-| `x86_64-unknown-linux-musl` | Any x86_64 Linux; statically linked. | **No.** A static musl binary cannot load a shared library, so `hoike check` and `hoike serve` fail the PKCS#11 probe with `Dynamic loading not supported` (0.3.0 only failed at the first signing pass). Use it for edge nodes, which hold no key, or for file-key signers. |
+| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | glibc **2.38 or later**: RHEL 10 / AlmaLinux 10, Debian 13, Ubuntu 24.04 and newer. **Not** RHEL 9 (glibc 2.34), Debian 12 (2.36) or Ubuntu 22.04 (2.35), where it exits with `version 'GLIBC_2.38' not found`. The x86_64 archive was run on all six (AlmaLinux standing in for RHEL): it starts on the first three and is refused on the last three. The aarch64 floor is read from the binary; that archive was not run. | Yes: the x86_64 archive passed the `hoike check` token probe and signed bundles through SoftHSM2 with an RSA 3072 key (`rsa-pss-sha384`) and with a P-256 key under a delegated responder certificate; OpenSSL 3.5 verified the served answers from both. The RSA 4096 (`rsa-pkcs1-sha512`) and P-384 keys run against the 0.3.1 archive were not run again. aarch64 is the same build, not run. |
+| `x86_64-unknown-linux-musl` | Any x86_64 Linux; statically linked. Started on all six distributions above, RHEL 9-level glibc included, and served an ML-DSA bundle as an edge. | **No.** A static musl binary cannot load a shared library, so `hoike check` and `hoike serve` fail the PKCS#11 probe with `Dynamic loading not supported` (0.3.0 only failed at the first signing pass). Use it for edge nodes, which hold no key, or for file-key signers. |
 | `aarch64-apple-darwin` | macOS on Apple silicon. | Built and feature-checked in CI; not exercised against an HSM. |
 | Container image | Any `linux/amd64` container host (glibc 2.41 inside the image). | The vendor module must be present inside the container; not exercised in CI. |
 
@@ -84,35 +86,62 @@ measured against SoftHSM2, not yet on a RHEL 10 host, and the
 ([czinda/hoike#15](https://github.com/czinda/hoike/issues/15),
 [#48](https://github.com/czinda/hoike/issues/48)).
 
+### Signing and sealing with the released binary
+
+Two things 0.3.2 adds were run against the published x86_64 `-gnu` archive
+rather than a development build:
+
+- **An ML-DSA key as OpenSSL writes it.** `hoike sign` produced a bundle from
+  an ML-DSA-65 CA key generated by a plain `openssl genpkey` (OpenSSL 3.5, the
+  `both` encoding that 0.3.1 refused). An edge running the same release served
+  it, and `openssl ocsp` verified the `good` and `revoked` answers.
+- **ML-DSA and RSA seals.** The same bundle was sealed once with an ML-DSA-87
+  key and once with an RSA 3072 key (`--seal-alg rsa-pss-sha384`).
+  `ahu verify` authenticated both against a pinned seal certificate, reported
+  the algorithm and manifest digest, and refused the bundle under a different
+  pin. Releases up to 0.3.1 cannot load either seal key.
+
+See [CMS Seals](../compliance/cms-seals.md) and
+[Post-Quantum Signing](../compliance/pqc.md#ml-dsa-key-files).
+
 ### Why the glibc floor is 2.38
 
 The floor comes from the build host's headers, not from hoike's code. AWS-LC's
 C sources, compiled against the CI runner's glibc 2.39 headers, bind `sscanf`
 and `strtol` to their C23 variants (`__isoc23_sscanf`, `__isoc23_strtol`),
-which first appear in glibc 2.38. In 0.3.1 `ahu` links AWS-LC too and has the
-same 2.38 floor; the 0.3.0 `ahu` needed only 2.34.
+which first appear in glibc 2.38. Since 0.3.1 `ahu` links AWS-LC too and has
+the same 2.38 floor; the 0.3.0 `ahu` needed only 2.34.
 
 The floor is **deliberately kept at 2.38**: the `-gnu` archives target current
 distributions, and older ones are served by the container image and source
 builds. From 0.3.1 CI holds it there with
 `scripts/check-glibc-floor.sh`, which fails a release build whose binaries
 need anything newer — so the floor cannot drift upward with the runner image
-without someone choosing to move it.
+without someone choosing to move it. All four 0.3.2 `-gnu` binaries pass that
+check at 2.38.
 
 ## Container image
 
 ```bash
-podman pull ghcr.io/czinda/hoike:0.3.1
+podman pull ghcr.io/czinda/hoike:0.3.2
 ```
 
 | Tag | Points at |
 |---|---|
-| `:0.3.1`, `:0.3`, `:latest`, `:sha-70ce45b` | The 0.3.1 release, `sha256:f837b697ca621e9bcb1940a5a02bb04a33a95502de4483fed8053cd98604507f` |
-| `:0.3.0`, `:sha-97d6b50` | The 0.3.0 release, `sha256:62cd6f4f6c514cad0dd969c3a6e2332ee2a399fcc9d7479f0a610c43843abd79` |
+| `:0.3.2`, `:0.3`, `:latest`, `:sha-9329706` | The 0.3.2 release |
+| `:0.3.1`, `:sha-70ce45b` | The 0.3.1 release |
+| `:0.3.0`, `:sha-97d6b50` | The 0.3.0 release |
 | `:main` | The most recent build of the `main` branch. Not a release. |
 | `:0.2.0` | **Do not use.** That image cannot start — see below. |
 
-Pin by digest in production; tags other than the full version move.
+Pin by digest in production; tags other than the full version move. The
+release digests, as the registry reports them:
+
+```text
+0.3.2  sha256:60a316f9f352502786e71d4a6e2317ee2822caeaf3ca53ca7202e3b0d13359f7
+0.3.1  sha256:f837b697ca621e9bcb1940a5a02bb04a33a95502de4483fed8053cd98604507f
+0.3.0  sha256:62cd6f4f6c514cad0dd969c3a6e2332ee2a399fcc9d7479f0a610c43843abd79
+```
 
 The image is `rust:1.97-slim-trixie` for the build and
 `gcr.io/distroless/cc-debian13:nonroot` at run time: no shell, no package
@@ -122,7 +151,9 @@ port 2560. From 0.3.1 it carries the licence files and third-party notices in
 (`scripts/container-smoke.sh` — entrypoint, a bundle signed by the image
 itself, a served `REVOKED` and `GOOD` answer, `/metrics`, the nonroot posture)
 and scans its OS packages for high and critical vulnerabilities. The exact
-image that was tested is the one that is pushed.
+image that was tested is the one that is pushed. The 0.3.2 digest above was
+read from the registry after the release; the image was not pulled and run
+again afterwards.
 
 [Deployment Packaging](../operator/deployment.md#container-image) covers
 volumes, ownership and ports.
@@ -154,7 +185,7 @@ reader. `cargo deny` enforces that split in CI, along with a ban on a second
 TLS stack.
 
 From 0.3.1 each archive and the image also carry
-`THIRD-PARTY-LICENSES.md`: the licence texts of the 307 Rust crates the
-binaries statically link and of the 24 npm packages the embedded web UI is
-built from. It is generated from the lockfiles, and CI fails a dependency
+`THIRD-PARTY-LICENSES.md`: the licence texts of the Rust crates the binaries
+statically link (309 in 0.3.2) and of the 24 npm packages the embedded web UI
+is built from. It is generated from the lockfiles, and CI fails a dependency
 change that does not regenerate it.
