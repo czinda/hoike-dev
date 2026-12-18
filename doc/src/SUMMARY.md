@@ -49,6 +49,7 @@
 # Compliance
 
 - [RFC Support Reference](./compliance/rfc-support.md)
+- [Client Interoperability](./compliance/interop.md)
 - [Post-Quantum Readiness](./compliance/pqc.md)
 - [CMS Seals](./compliance/cms-seals.md)
 - [FIPS 140-3 Status](./compliance/fips.md)

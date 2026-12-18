@@ -112,8 +112,8 @@ hoike implements or targets these RFCs:
 
 ## Current release
 
-The current release is **0.3.1** (2026-12-17). It publishes four binary
-archives and a container image (`ghcr.io/czinda/hoike:0.3.1`), all built with
+The current release is **0.3.2** (2026-12-17). It publishes four binary
+archives and a container image (`ghcr.io/czinda/hoike:0.3.2`), all built with
 the full management plane: admin TLS, Prometheus metrics, PKCS#11, the 389 DS
 source and the embedded web UI. Alongside the software it ships what an
 operator needs to run it:
@@ -129,11 +129,19 @@ See the [Release Notes](./releases/release-notes.md) for what changed and
 [Release Artifacts](./releases/artifacts.md) for which download runs on
 which host.
 
+**New in 0.3.2:** bundle seals in ML-DSA and RSA as well as ECDSA P-256,
+with `[crypto]` policy applied to the seal key; ML-DSA signing keys in the
+encoding OpenSSL writes; security headers on the web UI and admin API; and a
+[client interoperability matrix](./compliance/interop.md) run in CI. Red Hat
+Enterprise Linux is supported from RHEL 10. See [CMS Seals](./compliance/cms-seals.md).
+
 **New in 0.3.1:** RSA, P-384 and P-521 OCSP signing on file keys and HSMs,
 live nonce signing for every algorithm, a `[crypto]` policy, a PKCS#11 token
 probe in `hoike check`, and licence texts in every archive and the image.
-Pages mark features that 0.3.0 does not have as 0.3.1. See
-[Signature Algorithms and Crypto Policy](./operator/crypto-policy.md).
+See [Signature Algorithms and Crypto Policy](./operator/crypto-policy.md).
+
+Pages mark a feature with the release it arrived in where an older release
+does not have it.
 
 ## What is and is not built
 

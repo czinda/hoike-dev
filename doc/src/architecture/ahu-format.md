@@ -123,7 +123,7 @@ octets exactly as they appear in the file. The frozen 0.1 profile:
 - `encapContentInfo.eContentType` is `id-data`; the content is detached
   and the reader supplies the manifest octets out of band
 - Exactly one `SignerInfo`. In 0.3.1 and earlier its digest algorithm is
-  SHA-256. On `main` since 0.3.1 the digest is bound to the signature
+  SHA-256. Since 0.3.2 the digest is bound to the signature
   algorithm: SHA-256 for ECDSA P-256, the named SHA-2 digest for RSA, SHA-512
   for ML-DSA (see
   [CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms))

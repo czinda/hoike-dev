@@ -26,6 +26,13 @@ key that was loaded.
 | `rsa-pss-sha256`, `-sha384`, `-sha512` | RSA 2048–8192 bits | yes | yes | no |
 | `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` | ML-DSA | yes | yes | yes |
 
+**Not every client verifies every algorithm.** Go's `x/crypto/ocsp` and
+Python `cryptography` do not implement RSASSA-PSS for OCSP signatures, so
+`rsa-pss-*` responses fail to verify there; OpenSSL, NSS and Java accept
+them. For an RSA key and a mixed client population prefer
+`rsa-pkcs1-sha256`. See
+[Client Interoperability](../compliance/interop.md).
+
 A "no" is refused when the configuration is validated. hoike never
 substitutes a different algorithm, and never moves a hardware key's operation
 into software.
@@ -39,10 +46,10 @@ ECDSA P-256 only. The demo key still signs live responses with P-256 only.
 Live requests for one CA are signed one at a time, so an HSM's signing latency
 bounds that CA's nonce throughput.
 
-**What did not change.** In 0.3.1 a configured seal key is always P-256 and
-the policy does not look at it. (On `main` since 0.3.1 a seal key may also be
+**What did not change in 0.3.1.** A configured seal key was always P-256 and
+the policy did not look at it. Since 0.3.2 a seal key may also be
 ML-DSA or RSA, and the policy governs it — see
-[CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms).) The dual-algorithm path (`--dual-alg`) is still
+[CMS Seals](../compliance/cms-seals.md#supported-seal-algorithms). The dual-algorithm path (`--dual-alg`) is still
 a P-256 plus ML-DSA pairing. There is no Ed25519, Ed448 or SLH-DSA.
 
 ## Verification
@@ -255,12 +262,13 @@ What the policy is **not**:
 - **Not a compliance claim.** A profile restricts algorithms. It does not make
   a deployment CNSA or FIPS 140-3 compliant, and no provider in this build is
   a validated module. See [FIPS 140-3 Status](../compliance/fips.md).
-- **Not applied everywhere.** In 0.3.1 it does not govern the CMS seal key
-  or CRL verification. On `main` since 0.3.1 it governs the seal key as well,
-  and refuses one outside the profile — see
+- **Not applied everywhere.** It does not govern CRL verification or what
+  an edge admits
+  ([czinda/hoike#45](https://github.com/czinda/hoike/issues/45)). Since 0.3.2
+  it governs the CMS seal key, and refuses one outside the profile — see
   [CMS Seals](../compliance/cms-seals.md#cryptographic-policy). A signer on
   `high-assurance`, `cnsa-1.0`, `pqc-only` or `cnsa-2.0` with a P-256 seal
-  must replace its seal key before it moves past 0.3.1.
+  must replace its seal key before it moves to 0.3.2.
 
 ## Two failures that are now caught at signing time
 
@@ -290,8 +298,10 @@ covers what changing them does to a running deployment. In short:
 - `hoike check` catches a violation for PKCS#11 keys (the token probe applies
   the policy) and not for file keys.
 - Turning off SHA-1 CertIDs requires `certid_compat = "sha256"`, after which
-  a SHA-1 CertID request — the `openssl ocsp` default — is answered
-  `unauthorized`. Check `hoike_certid_hash_alg_total` first.
+  a SHA-1 CertID request — the default of OpenSSL, NSS, Go and Java — is
+  answered `unauthorized`
+  ([measured](../compliance/interop.md#findings)). Check
+  `hoike_certid_hash_alg_total` first.
 - A 0.3.0 binary rejects a configuration containing `[crypto]`.
 
 ## What was run for this page
@@ -326,9 +336,9 @@ interoperability against OpenSSL 3.5, a Kryoptic-backed test that covers
 ML-DSA-44, -65 and -87 on a token, and ML-DSA and RSA bundle seals checked
 against OpenSSL's CMS implementation in both directions. All run in CI.
 
-> **ML-DSA key files from OpenSSL do not load in 0.3.1.** `openssl genpkey
-> -algorithm ML-DSA-65` writes the RFC 9881 `both` form, and 0.3.0 and 0.3.1
-> read only the bare `seed` form. The fix is on `main`, after the tag. See
+> **ML-DSA key files from OpenSSL load from 0.3.2.** `openssl genpkey
+> -algorithm ML-DSA-65` writes the RFC 9881 `both` form; 0.3.0 and 0.3.1
+> read only the bare `seed` form and refuse that file. See
 > [ML-DSA key files](../compliance/pqc.md#ml-dsa-key-files).
 
 Not exercised by any test: a vendor HSM. SoftHSM2 and Kryoptic are software

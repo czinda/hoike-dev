@@ -1,6 +1,8 @@
 # Testing
 
-At 0.3.1 hoike has 373 tests on the default build and 427 with `--features tls,metrics,pkcs11,dogtag-sync` (345 and 394 at 0.3.0; 403 and 458 on `main` since the release), across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
+At 0.3.2 hoike has 407 Rust tests on the default build and 462 with `--features tls,metrics,pkcs11,dogtag-sync` (373 and 427 at 0.3.1; 345 and 394 at 0.3.0), across 6 crates: unit, integration, end-to-end, conformance, seal verification, bundle admission, routing collisions, state locking and installation, the SQL issuance mirror and serials API, ML-DSA, key rotation, and live nonce signing.
+
+Outside the Rust suites, 0.3.2 adds 55 web UI tests with a browser smoke test, and a [client interoperability matrix](../compliance/interop.md) in which OpenSSL, NSS, Go, Java and Python query a running hoike.
 
 Passing tests establish that the code does what the tests say. They do **not** establish qualification against a live 389 DS, a hardware HSM, or power loss during a state commit — see [Delivery Status](../releases/delivery-status.md).
 
@@ -124,9 +126,9 @@ and verification:
 - Bundle creation with ML-DSA signatures
 - Bundle verification of ML-DSA seals
 - Round-trip: sign with ML-DSA, bundle, load, verify
-- On `main` after the 0.3.1 tag: interoperability with OpenSSL 3.5, ML-DSA keys on a
+- Since 0.3.2: interoperability with OpenSSL 3.5, ML-DSA keys on a
   Kryoptic PKCS#11 token, and every RFC 9881 private-key encoding
-- On `main` after the 0.3.1 tag, ML-DSA and RSA seal keys: every seal
+- Since 0.3.2, ML-DSA and RSA seal keys: every seal
   algorithm made and verified, mismatched digests and RSASSA-PSS parameters
   refused, the policy refusals, an edge moving between seal algorithms in
   both directions (`hoike-core/tests/seal_migration.rs`), the one-shot
@@ -142,8 +144,8 @@ cargo test -p hoike-sign -- ml_dsa
 Some tests need software that is not always installed. They skip with a
 `SKIPPED:` note on stderr when it is missing — they are never `#[ignore]`d —
 and each has a variable that turns the skip into a failure, which CI sets so
-that a missing dependency cannot pass silently. The last three rows are on
-`main`, merged after the 0.3.1 tag.
+that a missing dependency cannot pass silently. All but the first row
+arrived in 0.3.2.
 
 | Tests | Need | Must-run variable |
 |---|---|---|
@@ -151,6 +153,7 @@ that a missing dependency cannot pass silently. The last three rows are on
 | PKCS#11 with ML-DSA against Kryoptic (`pkcs11_kryoptic`) | the Kryoptic module, found through `HOIKE_KRYOPTIC_MODULE` or a standard path | `HOIKE_REQUIRE_KRYOPTIC` |
 | ML-DSA against OpenSSL, bundle seals included (in `crypto_agility`) | `openssl` 3.5 or later | `HOIKE_REQUIRE_OPENSSL_MLDSA` |
 | PostgreSQL and MariaDB mirrors (`mirror::`, with `--features mirror-postgres,mirror-mariadb`) | servers reachable at `HOIKE_TEST_PG_DSN` and `HOIKE_TEST_MY_DSN` | `HOIKE_REQUIRE_SQL_MIRRORS` |
+| Client interoperability matrix (`tests/interop/run.sh`, a script, not a cargo test) | any of `openssl`, NSS `ocspclnt`, Go, Java, Python `cryptography`; a release build of `hoike` | `HOIKE_REQUIRE_INTEROP` |
 
 ```sh
 # The SQL mirror tests against local servers
@@ -159,10 +162,17 @@ HOIKE_TEST_MY_DSN='mysql://hoike:secret@127.0.0.1:3306/hoike_mirror?ssl-mode=DIS
   cargo test -p hoike-sign --features mirror-postgres,mirror-mariadb mirror::
 ```
 
+```sh
+# The client matrix: every installed client against seven configurations
+cargo build --release --bin hoike
+tests/interop/run.sh
+```
+
 In CI the `pqc` job (Debian 13, OpenSSL 3.5, Kryoptic 1.5.5) runs the two
-ML-DSA rows, and the `sql-mirrors` job runs the ten live-database tests
-against PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4. Both gate image
-publication.
+ML-DSA rows, the `sql-mirrors` job runs the ten live-database tests
+against PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4, and the `interop`
+job runs the client matrix with all five client families required. All
+three gate image publication.
 
 ## Test data and fixtures
 
@@ -230,11 +240,12 @@ pull request** -- before that the audit ran only on a schedule and
 reported `skipped` on each PR.
 
 - **Check and lint** — the web UI is built first (`npm ci`,
-  `npm audit --audit-level=high`, `tsc --noEmit`, `vite build`) so the all-features clippy gate (which includes the
+  `npm audit --audit-level=high`, `tsc --noEmit`, and since 0.3.2 `npm run lint` and the 55 `npm test` unit and component tests, then `vite build`) so the all-features clippy gate (which includes the
   `embed-webui` feature) always compiles against a real UI build; then
   `cargo check --workspace --locked`, `pkcs11` checks (workspace and
   `hoike-sign` on its own), a check of the exact shipped feature set,
-  all-features clippy with `-D warnings`, and `cargo fmt --check`. On a
+  all-features clippy with `-D warnings`, `cargo fmt --check`, and since
+  0.3.2 a check that the README status table matches `docs/status.toml`. On a
   release tag it first refuses to continue unless the tag matches the
   version in every crate's manifest.
 - **Test matrix** — the default workspace suite runs on stable and nightly
@@ -277,13 +288,21 @@ passed. Releases are cut on `v*` tags after the image is published: four
 archives plus SHA-256 checksums. See
 [Release Artifacts](../releases/artifacts.md).
 
-Not covered by CI: a live 389 DS, a hardware HSM, power-loss behaviour,
-the RPM spec (never built), and the web UI beyond type-checking. 0.3.1
-added a glibc-floor gate on the `-gnu` archives and a third-party-licence
-inventory check ([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)).
-Two test jobs are merged to `main` after the 0.3.1 tag
-([czinda/hoike#10](https://github.com/czinda/hoike/pull/10)) —
-**SQL mirrors**, which runs the mirror suite against live PostgreSQL (14
-and 17) and MariaDB (10.11 and 11.4), and **ML-DSA interop**, which runs
-the OpenSSL 3.5 and Kryoptic tests in a Debian 13 container. Both gate
-image publication.
+0.3.1 added a glibc-floor gate on the `-gnu` archives and a
+third-party-licence inventory check
+([czinda/hoike#6](https://github.com/czinda/hoike/pull/6)). 0.3.2 added
+four jobs, each of which gates image publication:
+
+- **SQL mirrors** — the mirror suite against live PostgreSQL (14 and 17)
+  and MariaDB (10.11 and 11.4).
+- **ML-DSA interop** — the OpenSSL 3.5 and Kryoptic tests in a Debian 13
+  container.
+- **Client interop** — `tests/interop/run.sh` with OpenSSL, NSS, Go, Java
+  and Python all required; it fails on any result that differs from the
+  recorded [matrix](../compliance/interop.md).
+- **Web UI smoke** — `scripts/webui-smoke.sh` drives the embedded console
+  in Chromium against a real combined node.
+
+Not covered by CI: a live 389 DS, a hardware HSM, power-loss behaviour, the
+RPM spec (never built), Windows and macOS OCSP clients, and the web UI's
+upload pages.

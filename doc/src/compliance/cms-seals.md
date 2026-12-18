@@ -8,8 +8,7 @@ OCSP responses inside, which carry their own signatures.
 
 > **Seal algorithms differ by version.** Releases up to and including 0.3.1
 > seal with **ECDSA P-256 only**. ML-DSA and RSA seal keys, `seal_alg` and
-> `--seal-alg` are on `main` since 0.3.1 and not yet in a release. Sections
-> below say which is which.
+> `--seal-alg` arrive in **0.3.2**. Sections below say which is which.
 
 ## Seal structure
 
@@ -26,7 +25,7 @@ The exact rules a reader enforces are in the format specification,
 
 ## Supported seal algorithms
 
-On `main` since 0.3.1:
+Since 0.3.2:
 
 | Seal key | `seal_alg` | Manifest digest | How it signs |
 |---|---|---|---|
@@ -86,7 +85,7 @@ seal_key  = "/etc/hoike/seal-key.p8"
 seal_cert = "/etc/hoike/seal-cert.pem"
 ```
 
-On `main` since 0.3.1, an ML-DSA seal:
+Since 0.3.2, an ML-DSA seal:
 
 ```toml
 [[ca]]
@@ -112,7 +111,7 @@ published.
 
 ### Cryptographic policy
 
-On `main` since 0.3.1, `[crypto] policy` applies to the seal key as it does
+Since 0.3.2, `[crypto] policy` applies to the seal key as it does
 to the signing key, and **refuses** a key outside the profile rather than
 warning:
 
@@ -139,7 +138,7 @@ is no authenticated admission; `allow_unauthenticated_bundles` is an explicit
 demo switch that checks structure only.
 
 Edges need no algorithm setting — they verify whatever algorithm the trusted
-signer used. On `main` since 0.3.1 a seal CA of one algorithm may certify a
+signer used. Since 0.3.2 a seal CA of one algorithm may certify a
 signer of another, so an existing classical seal CA can issue an ML-DSA seal
 certificate.
 
@@ -164,7 +163,7 @@ ahu verify bundle.ahu --structure-only
 
 Bare `ahu verify bundle.ahu` fails: a verification mode is required.
 
-On `main` since 0.3.1, the tools also say which algorithm sealed a bundle:
+Since 0.3.2, the tools also say which algorithm sealed a bundle:
 
 - `ahu inspect` prints a Seal section — algorithm, signer key type, manifest
   digest, signer subject and fingerprint. It describes the seal and says so:
@@ -179,7 +178,7 @@ On `main` since 0.3.1, the tools also say which algorithm sealed a bundle:
 
 ## Interoperability
 
-Seals are standard CMS. On `main` since 0.3.1 the test suite checks both
+Seals are standard CMS. Since 0.3.2 the test suite checks both
 directions against the OpenSSL command line: `openssl cms -verify` accepts
 every seal algorithm hoike writes, and the `ahu` reader verifies detached
 signatures `openssl cms -sign` makes (ML-DSA with OpenSSL 3.5). Three golden

@@ -10,54 +10,115 @@ Status words on this page describe *implementation*, never production
 qualification or any certification. [Delivery Status](./delivery-status.md)
 separates what is built from what is qualified.
 
-## On `main` since 0.3.1 (unreleased)
+## 0.3.2 — 2026-12-17
 
-Merged after the `v0.3.1` tag, so **not in the 0.3.1 archives or image**. The
-upstream changelog files the seal work under `[Unreleased]` and the rest
-under its 0.3.1 heading; the tag predates all of it. To use them now, build
-`main` from source.
+Released as tag `v0.3.2`: four archives and `ghcr.io/czinda/hoike:0.3.2`.
+See [Release Artifacts](./artifacts.md).
 
-- **ML-DSA and RSA seal keys.** `seal_key`, `hoike sign --seal-key` and
-  `ahu apply --seal-key` accept ML-DSA-44/65/87 and RSA (2048–8192 bits)
-  PKCS#8 files as well as ECDSA P-256. The type is read from the file. A new
-  `seal_alg` setting and `--seal-alg` flag choose the RSA form: RSASSA-PSS
-  (`rsa-pss-sha256`, the default) or PKCS#1 v1.5, each with SHA-256, SHA-384
-  or SHA-512. A `pqc-only` or `cnsa-2.0` deployment can now seal its bundles
-  with ML-DSA. See [CMS Seals](../compliance/cms-seals.md).
-- **`[crypto] policy` governs the seal key, and refuses.** In 0.3.1 the
-  policy ignores the seal. Now a seal key outside the profile stops the
+Bundle seals in ML-DSA and RSA, ML-DSA signing keys in the encoding OpenSSL
+writes, security headers on the management plane, and a client
+interoperability matrix run in CI. The bundle format version is unchanged.
+
+### Check before upgrading
+
+- **`[crypto] policy` now governs the seal key, and refuses.** In 0.3.1 the
+  policy ignored the seal. Now a seal key outside the profile stops the
   signing pass: `cnsa-2.0` needs ML-DSA-87, `pqc-only` any ML-DSA,
   `cnsa-1.0` RSA of at least 3072 bits with SHA-384, `high-assurance`
   RSA-4096 with SHA-384/512 or ML-DSA. **A signer on one of those profiles
-  with a P-256 seal must replace its seal key when it upgrades.**
+  with a P-256 seal must provision a conforming seal key before it
+  upgrades** — `hoike check` on 0.3.2 says so before anything is signed.
   `compatibility` (the default) and `enterprise` still accept P-256.
 - **Edges upgrade before a seal changes algorithm.** Edges on 0.3.1 or
   earlier verify P-256 seals only; they refuse an ML-DSA or RSA seal and keep
   serving the generation they have. P-256 seals work in both directions
-  between 0.3.0 binaries and `main`. The bundle format version is unchanged.
-  The procedure is in the
+  between 0.3.0, 0.3.1 and 0.3.2. The procedure is in the
   [runbook](../operator/operations.md#changing-the-seal-key-or-algorithm).
+- **Backing out is one-way once the new settings are used.** A 0.3.1 binary
+  rejects a configuration that contains `seal_alg`, and cannot load an
+  ML-DSA or RSA seal key.
+- **A customised web UI** that loads scripts, styles or fonts from another
+  origin is blocked by the new Content-Security-Policy.
+
+### Seal algorithms
+
+- **ML-DSA and RSA seal keys.** `seal_key`, `hoike sign --seal-key` and
+  `ahu apply --seal-key` accept ML-DSA-44/65/87 and RSA (2048–8192 bits)
+  PKCS#8 files as well as ECDSA P-256. The type is read from the file. Until
+  now a deployment signing responses with ML-DSA still authenticated each
+  bundle to its edges with ECDSA; a `pqc-only` or `cnsa-2.0` deployment can
+  now seal with ML-DSA. See [CMS Seals](../compliance/cms-seals.md).
+- **`seal_alg`** (per CA) and **`--seal-alg`** choose the RSA form:
+  RSASSA-PSS (`rsa-pss-sha256`, the default) or PKCS#1 v1.5, each with
+  SHA-256, SHA-384 or SHA-512. P-256 and ML-DSA keys need no setting.
+- **Mixed-algorithm seal trust.** A seal CA of one algorithm may certify a
+  signer of another, so an existing classical seal CA can issue an ML-DSA
+  seal certificate during a migration. Pins and `seal_authorizations` work
+  with every key type.
 - **The seal algorithm is reported.** `hoike check` on a signer loads each
   seal key, makes and verifies a seal, applies the policy and prints the
   algorithm; on an edge it names the algorithm of the authenticated seal.
   `ahu inspect` has a Seal section, `ahu verify --config` prints the
-  algorithm, and `POST /api/admin/bundles/verify` returns `seal_algorithm`.
+  algorithm, `POST /api/admin/bundles/verify` returns `seal_algorithm`, and
+  the admission audit event carries `seal_alg`.
+- **ML-DSA seals carry SHA-512** as the manifest digest, as RFC 9882
+  requires implementations to support. The reader also accepts SHA-256.
 - **Seals are tested against OpenSSL's CMS.** `openssl cms -verify` accepts
   every seal algorithm hoike writes, and the `ahu` reader verifies seals
   `openssl cms -sign` makes. Three new golden vectors are RSA-PSS, RSA
   PKCS#1 and ML-DSA-87 seals made by OpenSSL 3.5.
+
+### Fixed
+
 - **ML-DSA signing keys written by OpenSSL load.** `openssl genpkey -algorithm
   ML-DSA-65` writes the private key in the `both` form of RFC 9881 §6 (the
   32-byte seed and the expanded key together). 0.3.0 and 0.3.1 read only the
   bare `seed` form and refuse that file with `key does not contain a valid
-  ML-DSA-44, ML-DSA-65, or ML-DSA-87 PKCS#8 private key`. On `main` both forms
-  load, for batch signing, live nonce signing and `hoike sign
+  ML-DSA-44, ML-DSA-65, or ML-DSA-87 PKCS#8 private key`. From 0.3.2 both
+  forms load, for batch signing, live nonce signing and `hoike sign
   --pq-signing-key`. With the `both` form the seed must derive the expanded
   key stored beside it. A file holding only the expanded key (OpenSSL's
   `priv-only`) is still refused, because no seed can be recovered from it,
   and the error now says so. See
   [ML-DSA key files](../compliance/pqc.md#ml-dsa-key-files).
-- **ML-DSA is tested against independent implementations.** A new CI job
+- **A CA appeared twice on the dashboard and Bundles page** under the default
+  `certid_compat = "dual"`: `GET /api/admin/bundles` returned one row per
+  CertID scope. It now returns one row per loaded bundle.
+- **The console header was unreadable** — white text on a light background.
+- A request for a web UI asset that does not exist is answered 404, not with
+  the application shell.
+
+### Security
+
+- **The web UI and admin API send security headers.** UI documents carry a
+  Content-Security-Policy (scripts, styles and API calls from the same
+  origin only; no framing), `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. Admin API
+  responses, which include session tokens, are `Cache-Control: no-store`.
+  Until now neither sent any of these. See
+  [Admin API and RBAC](../security/admin-api.md#response-headers).
+
+### Platform
+
+- **Red Hat Enterprise Linux is supported from RHEL 10.** RHEL 9 is not a
+  supported platform. The `-gnu` archives need glibc 2.38: they start on
+  RHEL 10 (glibc 2.39; measured on AlmaLinux 10) and do not start on RHEL 9.
+  PKCS#11 signing from that archive is measured against SoftHSM2, not yet on
+  a RHEL 10 host, and the RPM spec is still unbuilt there. The archives are
+  built as before; this is a statement of support.
+
+### Qualification
+
+- **Client interoperability matrix.** OpenSSL, NSS, Go, Java and Python
+  clients query hoike in seven configurations and verify the answers
+  themselves; a CI job requires all five. Three things an operator should
+  know: `certid_compat = "sha256"` is answered `unauthorized` to
+  default-configured OpenSSL, NSS, Go and Java clients, which send SHA-1
+  CertIDs; Go's and Python's OCSP libraries cannot verify `rsa-pss-*`
+  responses; and Python `cryptography`'s single-response properties raise on
+  the two-entry answers the default `certid_compat = "dual"` produces. See
+  [Client Interoperability](../compliance/interop.md).
+- **ML-DSA is tested against independent implementations.** A CI job
   (`pqc`, Debian 13) checks ML-DSA-44/65/87 against OpenSSL 3.5: OpenSSL
   generates the keys and certificates, hoike signs, and `openssl ocsp`
   verifies every response, batch and live nonce; hoike authenticates ML-DSA
@@ -66,14 +127,38 @@ under its 0.3.1 heading; the tag predates all of it. To use them now, build
   `CKM_ML_DSA`, with P-256, P-384 and RSA keys repeated there as a second
   PKCS#11 implementation beside SoftHSM2.
 - **The PostgreSQL and MariaDB mirror tests run.** The ten live-database
-  tests had never run in CI. A new job (`sql-mirrors`) runs them against
+  tests had never run in CI. A job (`sql-mirrors`) runs them against
   PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4, and fails if any is
-  skipped. Both new jobs gate image publication.
-- Tests: 403 on default features, 458 with `tls,metrics,pkcs11,dogtag-sync`.
+  skipped.
+- **Web UI tests.** The console had none. It now has 55 unit and component
+  tests and a Chromium smoke test against a real node. See
+  [Web UI](../operator/webui.md#tests).
+- **Status table.** The repository's `docs/status.toml` records, per
+  capability, what is implemented and what is qualified, with evidence; the
+  README table is generated from it and CI fails when the two disagree.
+- All four new jobs gate image publication. Tests: 407 on default features,
+  462 with `tls,metrics,pkcs11,dogtag-sync`.
+
+### Known issues carried forward
+
+Open against 0.3.1 and not fixed in 0.3.2:
+
+- `hoike check` does not load file **signing** keys or apply `[crypto]`
+  policy to them, so a file signing key that violates the policy shows at
+  the first signing pass, not at check time. It does now check seal keys.
+  ([#14](https://github.com/czinda/hoike/issues/14))
+- An unrecognised `server.mode` is accepted, and the node then does not
+  sign. ([#13](https://github.com/czinda/hoike/issues/13))
+- A revoked serial repeated in `--good-serials` with different zero-padding
+  yields a bundle with a duplicate entry key, which a reader rejects.
+  ([#12](https://github.com/czinda/hoike/issues/12))
+- `key_rotation.check_interval_hours` is parsed and never used; the check
+  cadence is `batch_interval`. ([#11](https://github.com/czinda/hoike/issues/11))
 
 Still open: the seal key is always a file — there are no PKCS#11 seal keys,
 and no P-384, P-521 or EdDSA seals — and vendor HSMs, a live 389 DS and the
-SQL backends over TLS remain unqualified.
+SQL backends over TLS remain unqualified. [Delivery Status](./delivery-status.md)
+has the full list.
 
 ## 0.3.1 — 2026-12-17
 

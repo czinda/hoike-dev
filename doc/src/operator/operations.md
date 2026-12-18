@@ -564,6 +564,19 @@ rejects a configuration file that contains a `[crypto]` section, so remove it
 either direction: a 0.3.0 edge serves a bundle a 0.3.1 signer produced, since
 an edge does not verify the OCSP signatures it serves.
 
+**0.3.1 → 0.3.2 and back.** 0.3.2 adds ML-DSA and RSA seal keys and the
+`seal_alg` setting (§11). A 0.3.1 configuration with a P-256 seal runs
+unchanged under the `compatibility` and `enterprise` policies. Under
+`high-assurance`, `cnsa-1.0`, `pqc-only` or `cnsa-2.0` it does not: the policy
+now covers the seal key and refuses P-256, so provision a conforming seal key
+first (§11, "Changing the seal key or algorithm"). Backing out has two
+one-way parts. A 0.3.1 binary rejects a configuration that contains
+`seal_alg`, and it cannot load an ML-DSA or RSA seal key. And a 0.3.1 edge
+does not admit a bundle sealed with ML-DSA or RSA: once a signer has moved
+its seal off P-256, every edge that receives its bundles stays on 0.3.2 or
+later, or the signer goes back to its P-256 seal key first (the old pin must
+still be configured on the edges).
+
 ### The two migrations that are not automatic
 
 **Dogtag mirror checkpoints.** A signer using a 389 DS feed keeps its issuance
@@ -671,7 +684,7 @@ draining. This guard applies only where `responder_cert` is configured.
 
 ### Changing the seal key or algorithm
 
-> **On `main` since 0.3.1, not yet in a release.** In 0.3.1 and earlier the
+> **Since 0.3.2.** In 0.3.1 and earlier the
 > seal key is ECDSA P-256 and this section does not apply.
 
 The seal key may be ECDSA P-256, ML-DSA-44/65/87 or RSA
@@ -943,10 +956,12 @@ Collected from the sections above, for the person reading this at 3 a.m.:
   cleartext (with a loud warning and an explicit `sslmode=disable` /
   `ssl-mode=DISABLED` opt-out) or fail with a connector-not-implemented error.
   Use a TLS tunnel or a host-local socket until the rustls connector lands.
-- **RHEL 9 package qualification.** `deploy/rpm/hoike.spec` is a reference
-  spec that has not yet been built or installed on a RHEL 9 host. The 0.3.0
-  `-gnu` release archives also need glibc 2.38, which RHEL 9 does not have —
-  see [Release Artifacts](../releases/artifacts.md).
+- **RHEL package qualification.** Red Hat Enterprise Linux is supported from
+  RHEL 10; RHEL 9 is not a supported platform. `deploy/rpm/hoike.spec` is a
+  reference spec that has not yet been built or installed on a RHEL 10 host.
+  The `-gnu` release archives need glibc 2.38: they start on RHEL 10
+  (measured on AlmaLinux 10) and not on RHEL 9 — see
+  [Release Artifacts](../releases/artifacts.md).
 - **General PKIX path building.** Seal admission supports exact certificate
   pins or a bounded direct-issued CA profile, not arbitrary intermediate
   chains or policy processing.

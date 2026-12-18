@@ -76,6 +76,30 @@ Login is deliberately expensive and bounded:
 
 There is **no per-account lockout** and **no password-complexity enforcement** in this release. Both are planned; see [DISA STIG Guidance](../compliance/stig.md). Until then, put the admin listener behind mutual TLS and a management network.
 
+## Response headers
+
+Since 0.3.2 the admin API and the web UI set these on every response, on a
+dedicated admin listener and on the OCSP port alike; 0.3.1 and earlier sent
+none of them. OCSP responses are not touched.
+
+| Response | Headers |
+|---|---|
+| Everything under `/api/admin` and `/ui/` | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
+| Admin API (`/api/admin/*`) | Also `Cache-Control: no-store` — responses include session tokens |
+| Web UI (`/ui/*`) | Also `Cross-Origin-Opener-Policy: same-origin` and a `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` |
+| Web UI application shell | `Cache-Control: no-cache` |
+| Web UI assets, named by content hash | `Cache-Control: public, max-age=31536000, immutable` |
+
+Scripts, fonts, images and API calls come from the same origin only, and the
+console cannot be framed. Inline styles are allowed because the component
+library sets `style` attributes; inline script is not. A request for a UI
+asset that does not exist is answered 404, not with the application shell.
+
+`Strict-Transport-Security` is not sent, including when `admin_tls` is on
+([czinda/hoike#44](https://github.com/czinda/hoike/issues/44)). Sessions are
+bearer tokens the UI keeps in `sessionStorage`, not cookies, so there is no
+cookie to mark `Secure` or `SameSite`.
+
 ## Endpoints
 
 All paths are relative to `/api/admin`. All require a bearer token except `POST /session`.
@@ -155,7 +179,7 @@ population.
 | `trust_status` | `"authenticated"` when the CMS seal verifies under the configured pins/anchors and scope authorizations; `"failed"` otherwise |
 | `trust_error` | `null` on success; the failure reason when `trust_status` is `"failed"` |
 | `signer_sha256` | SHA-256 fingerprint (hex) of the DER signer certificate on authenticated input; `null` when the signer is untrusted |
-| `seal_algorithm` | On `main` since 0.3.1: the signature algorithm of the authenticated seal, for example `"ml-dsa-87"` or `"rsa-pss-sha256"`; `null` when the signer is untrusted |
+| `seal_algorithm` | Since 0.3.2: the signature algorithm of the authenticated seal, for example `"ml-dsa-87"` or `"rsa-pss-sha256"`; `null` when the signer is untrusted |
 | `overall_ok` | `true` only when the seal is authenticated **and** all structural checks pass |
 
 A structurally valid but untrusted upload returns HTTP 200 with `overall_ok: false`, `trust_status: "failed"`, a `trust_error`, and a null `signer_sha256` — structure-only success never reports overall success. Malformed input returns HTTP 400. The demo admission flag (`storage.allow_unauthenticated_bundles`) cannot make this route claim authentication.

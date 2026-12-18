@@ -58,7 +58,7 @@ An edge node holds no signing keys, so compromising one cannot produce a false `
 | Session lifetime | `session_ttl_secs` at 900 or less for administrator-heavy nodes (default 3600) |
 | Web UI | Omit `server.webui` on nodes where no one will use it; the API still works |
 
-Known gaps in this release, tracked for the next: per-account lockout, password complexity, idle timeout, consent banner, HTTP security headers, and operator identity in audit events. Compensate with mutual TLS and network segmentation until they land.
+Since 0.3.2 the web UI and the admin API send browser security headers (see [Admin API and RBAC](./admin-api.md#response-headers)); `Strict-Transport-Security` is not among them. Known gaps, tracked in [czinda/hoike#44](https://github.com/czinda/hoike/issues/44) and [#43](https://github.com/czinda/hoike/issues/43): per-account lockout, password complexity, idle timeout, consent banner, HSTS, federated login, and operator identity in audit events. Compensate with mutual TLS and network segmentation until they land.
 
 ## Process and host
 

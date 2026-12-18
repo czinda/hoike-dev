@@ -93,14 +93,13 @@ of an ML-DSA private key, and hoike reads two of them:
 | Encoding | Written by | hoike |
 |---|---|---|
 | `seed` — the 32-byte seed | `openssl genpkey … -provparam ml-dsa.output_formats=seed-only` | loads |
-| `both` — the seed and the expanded key | `openssl genpkey -algorithm ML-DSA-65` (the default) | loads on `main` (after the 0.3.1 tag; not yet in a release); the seed must derive the stored expanded key |
+| `both` — the seed and the expanded key | `openssl genpkey -algorithm ML-DSA-65` (the default) | loads since 0.3.2; the seed must derive the stored expanded key |
 | `expandedKey` — the expanded key alone | `… output_formats=priv-only` | refused: no seed can be recovered from it |
 
-The released 0.3.0 and 0.3.1 binaries read the `seed` form only and reject
+The 0.3.0 and 0.3.1 binaries read the `seed` form only and reject
 OpenSSL's default file with `key does not contain a valid ML-DSA-44,
-ML-DSA-65, or ML-DSA-87 PKCS#8 private key`. The fix was merged after the
-`v0.3.1` tag, although the upstream changelog lists it under 0.3.1. On a
-released binary, convert the key:
+ML-DSA-65, or ML-DSA-87 PKCS#8 private key`. On those releases, convert the
+key:
 
 ```sh
 openssl pkey -in ca.key -provparam ml-dsa.output_formats=seed-only -out ca.seed.key
@@ -168,7 +167,7 @@ PKCS#11 backends for key operations.
 
 ## Interoperability testing
 
-On `main` since the 0.3.1 tag, two independent implementations check hoike's
+Since 0.3.2, two independent implementations check hoike's
 ML-DSA on every pull request, in the repository's `pqc` CI job:
 
 - **OpenSSL 3.5.** OpenSSL generates ML-DSA-44, -65 and -87 keys and
@@ -228,7 +227,7 @@ The bundle index uses a discriminator field (bytes 46-47 of each 48-byte index r
 
 ## PKCS#11 ML-DSA
 
-hoike supports ML-DSA signing via PKCS#11 HSMs using the `CKM_ML_DSA` mechanism (full-message, pure variant). The signer validates mechanism support at startup via `get_mechanism_list`. On `main` since the 0.3.1 tag this path is tested against a Kryoptic token; see [Interoperability testing](#interoperability-testing).
+hoike supports ML-DSA signing via PKCS#11 HSMs using the `CKM_ML_DSA` mechanism (full-message, pure variant). The signer validates mechanism support at startup via `get_mechanism_list`. Since 0.3.2 this path is tested against a Kryoptic token; see [Interoperability testing](#interoperability-testing).
 
 ```toml
 [ca.signing_key]
@@ -249,7 +248,7 @@ given an ML-DSA key they stop with `unknown/unsupported algorithm OID`. Under
 `pqc-only` or `cnsa-2.0` on those releases the OCSP responses are ML-DSA and
 the bundle seal that authenticates them to an edge is ECDSA P-256.
 
-**On `main` since 0.3.1 (unreleased) an ML-DSA key is a seal key.** Point
+**Since 0.3.2 an ML-DSA key is a seal key.** Point
 `seal_key` at an ML-DSA-44, -65 or -87 PKCS#8 file and `seal_cert` at its
 certificate. The file `openssl genpkey -algorithm ML-DSA-87` writes loads as
 it is.

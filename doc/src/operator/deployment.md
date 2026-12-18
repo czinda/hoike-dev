@@ -116,8 +116,9 @@ tmpfiles fragments, the Prometheus rules, the Grafana dashboard and a
 configuration template, and splits `ahu` into its own subpackage under
 Apache-2.0 OR MIT.
 
-> **Not qualified.** This spec has not been built with `rpmbuild` or installed
-> on a RHEL 9 host — there is no RPM toolchain in the project's CI. Treat it
+> **Not qualified.** Red Hat Enterprise Linux is supported from RHEL 10. This
+> spec has not been built with `rpmbuild` or installed on a RHEL 10 host —
+> there is no RPM toolchain in the project's CI. Treat it
 > as a reviewed starting point: expect to adjust `BuildRequires`, the
 > vendored-dependency policy (Fedora and RHEL packaging normally wants
 > `cargo vendor` or `%cargo_prep`, not a network build) and the `%license`
@@ -125,9 +126,12 @@ Apache-2.0 OR MIT.
 > toolchain in the build root, so an RPM-installed `hoike` has no built-in web
 > UI unless you serve one with `server.webui.static_dir`.
 
-Building from this spec is currently the route to an HSM-backed signer on
-RHEL 9, where the 0.3.0 `-gnu` release archive does not start (it needs glibc
-2.38) and the musl archive cannot load a PKCS#11 module. See
+On RHEL 10 the `-gnu` release archive starts (measured on AlmaLinux 10) and
+is the intended route to an HSM-backed signer; PKCS#11 signing from it is
+measured against SoftHSM2, not yet on a RHEL 10 host. This spec is the
+packaged alternative once it has been built there.
+RHEL 9 is not a supported platform: the `-gnu` archive does not start on it
+(it needs glibc 2.38) and the musl archive cannot load a PKCS#11 module. See
 [Release Artifacts](../releases/artifacts.md).
 
 ### The template does not start, on purpose
@@ -187,7 +191,7 @@ prove `authoritative-complete`.
 
 `ghcr.io/czinda/hoike`, built from `Containerfile` with the shipped feature set
 (`tls,metrics,pkcs11,dogtag-sync,embed-webui`) and published by CI on a push
-to `main` (`:main`) or a `v*` tag (`:0.3.1`, `:0.3`, `:latest`).
+to `main` (`:main`) or a `v*` tag (`:0.3.2`, `:0.3`, `:latest`).
 `linux/amd64` only.
 
 ```bash
@@ -195,7 +199,7 @@ podman run -p 2560:2560 \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./bundles:/var/lib/hoike/bundles:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.1
+  ghcr.io/czinda/hoike:0.3.2
 ```
 
 Two things to know before mounting anything:
@@ -216,7 +220,7 @@ volume once with the same image before the first `serve`:
 podman run --rm \
   -v ./hoike.toml:/etc/hoike/hoike.toml:ro \
   -v ./state:/var/lib/hoike/state \
-  ghcr.io/czinda/hoike:0.3.1 init-state --config /etc/hoike/hoike.toml
+  ghcr.io/czinda/hoike:0.3.2 init-state --config /etc/hoike/hoike.toml
 ```
 
 The image has no shell. To run a diagnostic, invoke the binary directly:

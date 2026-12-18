@@ -70,10 +70,19 @@ Put together:
 - **Signer with a file key** — any archive that starts on the host.
 - **Signer with an HSM on RHEL 10, Debian 13, Ubuntu 24.04** — the `-gnu`
   archive.
-- **Signer with an HSM on RHEL 9, Debian 12, Ubuntu 22.04** — there is no
-  0.3.1 archive for this. Use the container image with the vendor module
-  mounted in, or [build from source](../quickstart/install.md#build-from-source)
-  on that host.
+- **Signer with an HSM on Debian 12 or Ubuntu 22.04** — there is no archive
+  for this. Use the container image with the vendor module mounted in, or
+  [build from source](../quickstart/install.md#build-from-source) on that
+  host.
+
+**Red Hat Enterprise Linux is supported from RHEL 10.** RHEL 9 is not a
+supported platform: the `-gnu` archives do not start on it, and that is by
+decision, not an open defect. On RHEL 10 the `-gnu` archive is measured to
+start (on AlmaLinux 10, glibc 2.39). PKCS#11 signing from that archive is
+measured against SoftHSM2, not yet on a RHEL 10 host, and the
+[RPM spec](../operator/deployment.md) has not been built there
+([czinda/hoike#15](https://github.com/czinda/hoike/issues/15),
+[#48](https://github.com/czinda/hoike/issues/48)).
 
 ### Why the glibc floor is 2.38
 

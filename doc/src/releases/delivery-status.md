@@ -4,8 +4,14 @@ hoike's design document describes a target architecture. Not all of it is
 built, and not everything built has been qualified against the systems it
 targets. This page is the short, current version of the project's
 [delivery gap analysis](https://github.com/czinda/hoike/blob/main/docs/delivery-gap-analysis-2026-12-15.md)
-(2026-12-15, updated through the 0.3.1 release): what was delivered, what was
+(2026-12-15, updated through the 0.3.2 release): what was delivered, what was
 found afterwards, and what is still open.
+
+**0.3.2 (2026-12-17).** Bundle seals in ML-DSA and RSA, ML-DSA signing keys
+in OpenSSL's encoding, security headers on the management plane, and the
+first Phase 3 evidence: a client interoperability matrix, ML-DSA checked
+against OpenSSL and a Kryoptic token, the SQL mirror tests against live
+databases, and tests for the web UI. See [Release Notes](./release-notes.md).
 
 **0.3.1 (2026-12-17).** Cryptographic agility (RSA, P-384 and P-521 signing on
 file keys and HSMs, a `[crypto]` policy, a PKCS#11 token probe in
@@ -29,7 +35,7 @@ means qualified in production, and it is not a certification claim.
 |---|---|---|
 | 1 — Release readiness | Make a release possible: supply chain, a real shipped feature set, CI that gates | **Done.** Released as 0.3.0. |
 | 2 — Operability | Make it operable: runbook, packaging, alerts, an enclave test, bundle identity, better diagnostics | **Done.** Released as 0.3.0. One exit criterion is only partly met — see the RPM row below. |
-| 3 — Earn the claims | Qualify against real 389 DS, real HSMs, SQL backends and other OCSP clients; publish performance evidence | **Not started.** |
+| 3 — Earn the claims | Qualify against real 389 DS, real HSMs, SQL backends and other OCSP clients; publish performance evidence | **Started in 0.3.2.** In CI now: five OCSP client families, ML-DSA against OpenSSL 3.5 and a Kryoptic token, PostgreSQL and MariaDB, the web UI. Not started: a live 389 DS, a hardware HSM, power loss, performance. |
 | 4 — Architecture gaps | Build or explicitly retire the design promises that are not implemented | **Needs scope decisions.** |
 
 ## Delivered in 0.3.0
@@ -59,7 +65,8 @@ means qualified in production, and it is not a certification claim.
 
 | Finding | Status |
 |---|---|
-| C14 — the `-gnu` archives need glibc 2.38 | **Decided: the floor stays at 2.38.** Documented, and gated in CI since 0.3.1. See [Release Artifacts](./artifacts.md). |
+| C14 — the `-gnu` archives need glibc 2.38 | **Decided: the floor stays at 2.38, and Red Hat Enterprise Linux is supported from RHEL 10.** RHEL 9 is not a supported platform. Documented, and gated in CI since 0.3.1. See [Release Artifacts](./artifacts.md). |
+| ML-DSA key files in OpenSSL's default encoding did not load (0.3.0, 0.3.1) | **Fixed in 0.3.2.** `openssl genpkey -algorithm ML-DSA-65` writes the RFC 9881 `both` form; 0.3.0 and 0.3.1 read only the bare `seed` form and refuse the file. See [ML-DSA key files](../compliance/pqc.md#ml-dsa-key-files). |
 | C15 — the musl archive cannot sign through PKCS#11 | Inherent; documented. |
 | C16 — no licence texts in the archives or the image | **Fixed in 0.3.1.** The archives and the image carry them. |
 
@@ -70,9 +77,8 @@ means qualified in production, and it is not a certification claim.
 | C11 — `key_rotation.check_interval_hours` is parsed and never used | A setting that changes nothing. The certificate is checked before every generation pass. | Treat the check cadence as `batch_interval`. | [#11](https://github.com/czinda/hoike/issues/11) |
 | C12 — a revoked serial repeated in `--good-serials` with different zero-padding yields a duplicate entry key | `hoike sign` succeeds; the bundle is rejected at load. Safe, but detected on the wrong side of an air gap. | Use the CA's own hex form; run `hoike check` on the bundle before transfer. | [#12](https://github.com/czinda/hoike/issues/12) |
 | C17 — an unrecognised `server.mode` is accepted | Only `signer` and `combined` enable signing; any other string, including a typo of either, validates and runs serving-only. A signer misconfigured this way never produces a generation, and its last bundle ages out. Found while checking this site against 0.3.0. | Read the `Mode:` line of `hoike check`; alert on bundle age ([Monitoring](../operator/monitoring.md)). | [#13](https://github.com/czinda/hoike/issues/13) |
-| C18 — `hoike check` does not load file signing keys (0.3.1) | A `[crypto]` policy violation, or a file key that does not match `sig_alg`, passes `hoike check`; the node then exits at its first signing pass — a combined node stops serving too. PKCS#11 keys are probed and do fail the check. | Treat the restart as the test; tighten policy last ([runbook §11](../operator/operations.md#signature-algorithm-and-cryptographic-policy-031)). | [#14](https://github.com/czinda/hoike/issues/14) |
-| ML-DSA key files in OpenSSL's default encoding do not load (0.3.0, 0.3.1) | `openssl genpkey -algorithm ML-DSA-65` writes the RFC 9881 `both` form; the released binaries read only the bare `seed` form and refuse the file. **Fixed on `main`** after the 0.3.1 tag; not yet in a release. | Write the key in seed form, or build `main`. | [#35](https://github.com/czinda/hoike/issues/35) |
-| D2 (remainder) — the RPM spec is unbuilt | The spec is reviewed, not built or installed on RHEL 9. | Treat it as a starting point. | [#15](https://github.com/czinda/hoike/issues/15) |
+| C18 — `hoike check` does not load file signing keys (0.3.1) | A `[crypto]` policy violation, or a file key that does not match `sig_alg`, passes `hoike check`; the node then exits at its first signing pass — a combined node stops serving too. PKCS#11 keys are probed and do fail the check, and since 0.3.2 so are seal keys. | Treat the restart as the test; tighten policy last ([runbook §11](../operator/operations.md#signature-algorithm-and-cryptographic-policy-031)). | [#14](https://github.com/czinda/hoike/issues/14) |
+| D2 (remainder) — the RPM spec is unbuilt | The spec is reviewed, not built or installed on RHEL 10. | Treat it as a starting point. | [#15](https://github.com/czinda/hoike/issues/15) |
 | B4 — pre-release dependencies on trust paths | `cms` is a release candidate. The web UI declares a prerelease PatternFly range, though the locked version it ships is the stable 6.6.1. | None needed operationally. | [#16](https://github.com/czinda/hoike/issues/16) |
 
 ## Design promises that are not built
@@ -99,49 +105,78 @@ Tests exercise the code paths. They do not establish any of the following:
   directory server.
   Tracked in [#24](https://github.com/czinda/hoike/issues/24).
 - **PostgreSQL and MariaDB mirror backends over TLS.** Neither has a TLS
-  connector yet. On `main` since 0.3.1 the ten live-database tests run in CI
-  against PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4, over cleartext; at
-  the 0.3.1 tag they had never run.
+  connector yet. Since 0.3.2 the ten live-database tests run in CI
+  against PostgreSQL 14 and 17 and MariaDB 10.11 and 11.4, over cleartext;
+  before that they had never run.
   Tracked in [#25](https://github.com/czinda/hoike/issues/25).
 - **A hardware HSM.** In this repository's tests and in the 0.3.0 and 0.3.1
   release verification, PKCS#11 was exercised against SoftHSM2 — a software
-  token. On `main` since 0.3.1, CI also runs the provider against Kryoptic,
+  token. Since 0.3.2, CI also runs the provider against Kryoptic,
   including ML-DSA keys on the token.
   The separate [cert-revocation-lab](https://github.com/czinda/cert-revocation-lab)
   runs hoike against Kryoptic, also software. No vendor HSM is in any gate.
   Tracked in [#26](https://github.com/czinda/hoike/issues/26).
 - **Power-loss durability** of the state store.
   Tracked in [#27](https://github.com/czinda/hoike/issues/27).
-- **Client interoperability.** The release verification exercised OpenSSL
-  only. The cert-revocation-lab demonstrates NSS-based clients against a
-  hoike deployment, but no client matrix (NSS, Go, Java, Windows CryptoAPI,
-  certmonger, .NET) is part of CI or a release gate.
+- **Client interoperability beyond five families on Linux.** Since 0.3.2
+  CI runs OpenSSL, NSS, Go, Java and Python clients against seven server
+  configurations and fails on any change
+  ([Client Interoperability](../compliance/interop.md)). Not covered:
+  Windows CryptoAPI and Schannel, the macOS Security framework, .NET, GnuTLS,
+  Firefox, OCSP stapling through nginx, Apache or HAProxy, certmonger and
+  RHCS, ML-DSA and P-384/P-521 responses, and a caching proxy in the path.
   Tracked in [#28](https://github.com/czinda/hoike/issues/28).
-- **PQC interoperability beyond OpenSSL and Kryoptic.** On `main` since the 0.3.1 tag, ML-DSA
+- **PQC interoperability beyond OpenSSL and Kryoptic.** Since 0.3.2, ML-DSA
   is tested in CI against OpenSSL 3.5 and on a Kryoptic PKCS#11 token (see
   [Post-Quantum Readiness](../compliance/pqc.md#interoperability-testing)).
   Not in this repository's gates: Dogtag/RHCS and NSS clients — those checks
   live in the cert-revocation-lab — and any vendor HSM with ML-DSA.
   Tracked in [#29](https://github.com/czinda/hoike/issues/29).
-- **Seal keys beyond P-256 are not in a release, and not on HSMs.** In 0.3.1
-  seal keys are P-256 only, so a deployment restricted to ML-DSA for OCSP
-  signing still authenticates its bundles to edges with an ECDSA seal. ML-DSA
-  and RSA seal keys from files are on `main` since 0.3.1, tested against
-  OpenSSL's CMS, and not yet released (see
+- **Seal keys on HSMs.** Since 0.3.2 a seal key from a file may be ECDSA
+  P-256, ML-DSA or RSA, tested against OpenSSL's CMS (see
   [CMS Seals](../compliance/cms-seals.md)). Not built: a seal key in a
-  PKCS#11 token.
-  Tracked in [#30](https://github.com/czinda/hoike/issues/30).
+  PKCS#11 token, and P-384, P-521 or EdDSA seals.
+  Tracked in [#30](https://github.com/czinda/hoike/issues/30) and [#46](https://github.com/czinda/hoike/issues/46).
 - **Performance at scale.** The [capacity figures](../operator/operations.md#12-capacity)
   are single-host sizing anchors, not a benchmark.
   Tracked in [#31](https://github.com/czinda/hoike/issues/31).
-- **The web UI.** It has no automated tests.
+- **The web UI, in part.** Since 0.3.2 it has 55 unit and component tests
+  and a Chromium smoke test in CI. Not covered: the upload pages (inspect,
+  verify, diff, apply), the CAs, Query and Config pages, accessibility, and
+  other browsers.
   Tracked in [#32](https://github.com/czinda/hoike/issues/32).
-- **The status tables themselves.** What is implemented and what is qualified
-  is maintained by hand, here and in the README.
-  Tracked in [#34](https://github.com/czinda/hoike/issues/34).
+- **The status tables, in part.** Since 0.3.2 the repository's README table
+  is generated from `docs/status.toml` and checked in CI. This page is still
+  maintained by hand.
+  Tracked in [#34](https://github.com/czinda/hoike/issues/34) and
+  [czinda/hoike-dev#10](https://github.com/czinda/hoike-dev/issues/10).
 - **Certification.** The NIAP, FIPS and STIG pages are engineering
   self-assessments. hoike holds no certification or validation.
   Tracked in [#33](https://github.com/czinda/hoike/issues/33).
+
+## Raised by the December 2026 independent review
+
+An outside review of the project on 2026-12-17 read the documents and did
+not run the code. Each item it raised that had no issue was checked against
+the repository and filed. None of these is built or qualified.
+
+| Area | What is open | Tracking |
+|---|---|---|
+| Admin plane | Separation of duties, four-eyes approval, per-CA permissions | [#43](https://github.com/czinda/hoike/issues/43) |
+| Admin plane | Federated login, account lockout, session controls, HSTS | [#44](https://github.com/czinda/hoike/issues/44) |
+| Cryptography | `[crypto]` policy on verification paths and the one-shot commands | [#45](https://github.com/czinda/hoike/issues/45) |
+| Cryptography | P-384/P-521 seals, EdDSA, SLH-DSA, the legacy bridges, concurrent live signing | [#46](https://github.com/czinda/hoike/issues/46) |
+| Release | Artifact signatures, SBOM, build provenance, reproducibility | [#47](https://github.com/czinda/hoike/issues/47) |
+| Platform | RHEL 10 delivery: UBI image, SELinux, OpenShift, support lifecycle | [#48](https://github.com/czinda/hoike/issues/48) |
+| Operations | Automated upgrade, back-out and backup/restore tests across released versions | [#49](https://github.com/czinda/hoike/issues/49) |
+| OCSP | Responder certificate lifetime against response validity; behaviour under clock error | [#50](https://github.com/czinda/hoike/issues/50) |
+| OCSP | Conformance coverage: critical extensions, signed requests, certificate hold, CA rekey, partitioned CRLs | [#51](https://github.com/czinda/hoike/issues/51) |
+| Robustness | Fuzzing and property tests for the ahu reader and the request parser | [#52](https://github.com/czinda/hoike/issues/52) |
+| Fleet | Revocation-propagation latency, stale-edge detection, health probes, recovery objectives | [#53](https://github.com/czinda/hoike/issues/53) |
+| RHCS / Dogtag | Responder certificate enrolment and renewal, clones, CA restore, LDAP client certificates | [#54](https://github.com/czinda/hoike/issues/54) |
+| ahu format | Compatibility policy, a second implementation, large-bundle behaviour | [#55](https://github.com/czinda/hoike/issues/55) |
+| Diagnostics | `hoike check` warnings for settings that break common clients | [#56](https://github.com/czinda/hoike/issues/56) |
+| Web UI | Fleet, HSM, policy, audit and approval views | [#57](https://github.com/czinda/hoike/issues/57) |
 
 ## Open decisions
 
