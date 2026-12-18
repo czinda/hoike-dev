@@ -17,14 +17,16 @@ rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh enterprise-ca /etc/hoike/
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `renew_before_days` | integer | `7` | Days before cert expiry to trigger the renewal warning and rotation command |
-| `check_interval_hours` | integer | `1` | **Not used in 0.3.0.** The key is accepted by the parser and read by nothing; setting it changes no behaviour. See below. |
+| `check_interval_hours` | integer | `1` | **Not used in 0.3.2 and earlier.** The key is accepted by the parser and read by nothing; setting it changes no behaviour. Fixed on `main`. See below. |
 | `rotation_command` | string | — | Shell command to execute when renewal is needed |
 
 ## How it works
 
 The responder certificate is checked once before startup and again before every generation pass. There is no separate timer: the check cadence is `batch_interval` (default one hour), and the 7-day `renew_before_days` default applies even with no `[ca.key_rotation]` block.
 
-> **`check_interval_hours` is a dead setting.** An operator who sets `check_interval_hours = 1` against a `batch_interval` of 86400 gets a daily check and no warning that the setting did nothing. This is a known open defect; until it is either wired up or rejected, plan around `batch_interval`.
+> **`check_interval_hours` is a dead setting in 0.3.2 and earlier.** An operator who sets `check_interval_hours = 1` against a `batch_interval` of 86400 gets a daily check and no warning that the setting did nothing. Plan around `batch_interval` on those releases.
+>
+> **Fixed on `main`, not yet released.** There a CA with a `[ca.key_rotation]` block and a `responder_cert` is also checked every `check_interval_hours` between passes, and `rotation_command` runs when it is due. A check between passes renews the certificate and reloads the live signer; it does not produce a generation. `hoike check` prints the resulting cadence, and `check_interval_hours = 0` is refused. Without a `key_rotation` block there is no timer. See [Release Notes](../releases/release-notes.md#unreleased).
 
 At each check, hoike:
 

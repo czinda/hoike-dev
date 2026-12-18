@@ -13,7 +13,7 @@ Eleven events, as of 0.3.0.
 | `event` | Level | Fields | Meaning |
 |---------|-------|--------|---------|
 | `signer_generation` | info | `ca`, `trigger`, `epoch`, `bundle_id`, `entry_count`; `new_revocations` on urgent passes | A new generation was produced and published. `trigger` is `scheduled`, `on_demand`, `on_demand_all`, or `urgent`. `urgent` marks an off-cycle pass produced shortly after a newly detected revocation (the urgent poll runs every 300 seconds). |
-| `signer_generation_failed` | info | `ca` (when known), `trigger`, `error` | Production failed; the previous generation stays in service. |
+| `signer_generation_failed` | info | `ca` (when known), `trigger`, `error` | Production failed; the previous generation stays in service. On `main`, not yet released, the pass at startup also emits it, with `trigger = "startup"`. |
 | `completeness_downgraded` | warn | `ca`, `bound_secs`, `age_secs` | A generation that claimed `authoritative-complete` was produced as `partial` because the timestamp feed's delete view was older than `reconcile_secs`. Also counted in `hoike_completeness_downgrades_total`. |
 
 ### Bundle admission and installation (every node)

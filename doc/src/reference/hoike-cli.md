@@ -290,6 +290,12 @@ command.
 > the bundle is then rejected at load with `duplicate entry key`. Use the
 > CA's own hex form, and run `hoike check` against the bundle before it
 > leaves the signer.
+>
+> **Fixed on `main`, not yet released.** There a serial is read as a number,
+> so `0A`, `000A`, `0x0a` and `00:0a` are one entry, signed as revoked, and
+> `hoike sign` prints how many good serials were already revoked. A line
+> that is not a hexadecimal serial of at most 20 octets is an error naming
+> the file and line; 0.3.2 and earlier skip it with a warning.
 
 ### Epoch numbering
 

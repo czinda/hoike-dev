@@ -264,7 +264,7 @@ rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh"
 
 The signer checks the responder certificate once before startup and again before every generation pass, so the cadence is `batch_interval`. When the certificate is within `renew_before_days` of expiry, hoike logs a warning and runs `rotation_command`. If the certificate is outside its validity window after that check, the pass is refused rather than producing responses nobody will trust — the epoch stops advancing and the outage budget starts to drain.
 
-> `check_interval_hours` is accepted by the configuration parser and **does nothing** in 0.3.0. See [Key Rotation](./key-rotation.md).
+> `check_interval_hours` is accepted by the configuration parser and **does nothing** in 0.3.2 and earlier. It is fixed on `main`, not yet released. See [Key Rotation](./key-rotation.md).
 
 ## CMS Seal
 

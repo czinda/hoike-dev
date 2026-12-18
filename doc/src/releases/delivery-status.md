@@ -13,6 +13,10 @@ first Phase 3 evidence: a client interoperability matrix, ML-DSA checked
 against OpenSSL and a Kryoptic token, the SQL mirror tests against live
 databases, and tests for the web UI. See [Release Notes](./release-notes.md).
 
+**Since 0.3.2, on `main` (2026-12-18).** The four small defects that 0.3.2
+carried forward are fixed and wait for the next release; see
+[Fixed on `main`, not yet released](#fixed-on-main-not-yet-released).
+
 **0.3.1 (2026-12-17).** Cryptographic agility (RSA, P-384 and P-521 signing on
 file keys and HSMs, a `[crypto]` policy, a PKCS#11 token probe in
 `hoike check`) is released as 0.3.1, along with the fixes found by running the
@@ -70,14 +74,24 @@ means qualified in production, and it is not a certification claim.
 | C15 — the musl archive cannot sign through PKCS#11 | Inherent; documented. |
 | C16 — no licence texts in the archives or the image | **Fixed in 0.3.1.** The archives and the image carry them. |
 
+## Fixed on `main`, not yet released
+
+Merged on 2026-12-18 ([czinda/hoike#69](https://github.com/czinda/hoike/pull/69)).
+**0.3.2 and earlier still have each defect**; the workaround applies until
+the next release. [Release Notes](./release-notes.md#unreleased) describes
+the new behaviour.
+
+| Finding | On 0.3.2 and earlier | On `main` | Workaround until released |
+|---|---|---|---|
+| C11 — `key_rotation.check_interval_hours` is parsed and never used ([#11](https://github.com/czinda/hoike/issues/11)) | The certificate is checked at each generation pass only. | A CA with a `key_rotation` block is checked on that interval between passes. `0` is refused. | Treat the check cadence as `batch_interval`. |
+| C12 — a revoked serial repeated in `--good-serials` with different zero-padding yields a duplicate entry key ([#12](https://github.com/czinda/hoike/issues/12)) | `hoike sign` succeeds; the bundle is rejected at load. | One serial is one entry, signed as revoked. An unreadable line stops `hoike sign`. | Use the CA's own hex form; run `hoike check` on the bundle before transfer. |
+| C17 — an unrecognised `server.mode` is accepted ([#13](https://github.com/czinda/hoike/issues/13)) | A typo of `signer` or `combined` validates and runs as a node that never signs. | Anything but `edge`, `signer` or `combined`, exact lowercase, fails `hoike check` and `hoike serve`. | Read the `Mode:` line of `hoike check`; alert on bundle age ([Monitoring](../operator/monitoring.md)). |
+| C18 — `hoike check` does not load file signing keys ([#14](https://github.com/czinda/hoike/issues/14)) | A `[crypto]` policy violation, or a file key that does not match `sig_alg`, passes `hoike check`; the node exits at its first signing pass, and a combined node stops serving too. | `hoike check` loads the signing material as the first pass does and fails first. A combined node whose first pass fails serves the generation on disk. | Treat the restart as the test; tighten policy last ([runbook §11](../operator/operations.md#signature-algorithm-and-cryptographic-policy-031)). |
+
 ## Open defects
 
 | Finding | Impact | Workaround | Tracking |
 |---|---|---|---|
-| C11 — `key_rotation.check_interval_hours` is parsed and never used | A setting that changes nothing. The certificate is checked before every generation pass. | Treat the check cadence as `batch_interval`. | [#11](https://github.com/czinda/hoike/issues/11) |
-| C12 — a revoked serial repeated in `--good-serials` with different zero-padding yields a duplicate entry key | `hoike sign` succeeds; the bundle is rejected at load. Safe, but detected on the wrong side of an air gap. | Use the CA's own hex form; run `hoike check` on the bundle before transfer. | [#12](https://github.com/czinda/hoike/issues/12) |
-| C17 — an unrecognised `server.mode` is accepted | Only `signer` and `combined` enable signing; any other string, including a typo of either, validates and runs serving-only. A signer misconfigured this way never produces a generation, and its last bundle ages out. Found while checking this site against 0.3.0. | Read the `Mode:` line of `hoike check`; alert on bundle age ([Monitoring](../operator/monitoring.md)). | [#13](https://github.com/czinda/hoike/issues/13) |
-| C18 — `hoike check` does not load file signing keys (0.3.1) | A `[crypto]` policy violation, or a file key that does not match `sig_alg`, passes `hoike check`; the node then exits at its first signing pass — a combined node stops serving too. PKCS#11 keys are probed and do fail the check, and since 0.3.2 so are seal keys. | Treat the restart as the test; tighten policy last ([runbook §11](../operator/operations.md#signature-algorithm-and-cryptographic-policy-031)). | [#14](https://github.com/czinda/hoike/issues/14) |
 | D2 (remainder) — the RPM spec is unbuilt | The spec is reviewed, not built or installed on RHEL 10. | Treat it as a starting point. | [#15](https://github.com/czinda/hoike/issues/15) |
 | B4 — pre-release dependencies on trust paths | `cms` is a release candidate. The web UI declares a prerelease PatternFly range, though the locked version it ships is the stable 6.6.1. | None needed operationally. | [#16](https://github.com/czinda/hoike/issues/16) |
 

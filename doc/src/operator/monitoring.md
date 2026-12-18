@@ -76,6 +76,7 @@ Computed at scrape time against the scrape-time clock, per loaded CA scope.
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `hoike_signer_generation_duration_seconds` | histogram | `ca` | Wall-clock time of a bundle-generation pass. |
+| `hoike_signer_generation_failures_total` | counter | `trigger` | Signing passes that failed, by `startup`, `scheduled`, `urgent`, `on_demand` or `on_demand_all`. Every trigger is exported at zero from startup. *On `main`, not yet released; 0.3.2 does not export it.* |
 | `hoike_gossip_members` | gauge | `state` | Known fleet members by SWIM state: `alive`, `suspect`, `down`. All three series are always emitted. |
 
 ## Scrape configuration
@@ -89,7 +90,8 @@ scrape_configs:
 
 ## Alerting rules
 
-`deploy/prometheus/hoike.rules.yml` ships **17 alerts**. Each one has a
+`deploy/prometheus/hoike.rules.yml` ships **17 alerts** in 0.3.2, and 18 on
+`main`. Each one has a
 promtool unit test that drives the series and asserts the alert fires — and a
 healthy-responder case that asserts none does. Both commands run in CI on
 both pipelines:
@@ -142,6 +144,7 @@ influencing what an edge is offered. Neither is ever fixed by resetting state.
 | Alert | Severity | Fires when | `for` |
 |---|---|---|---|
 | `HoikeSignerGenerationSlow` | warning | p90 generation time above 10 minutes | 1h |
+| `HoikeSignerPassFailing` | warning | a signing pass failed in the last hour, or the node started on a failed first pass and no pass has succeeded since. *On `main`, not yet released: it reads a metric 0.3.2 does not export, so against 0.3.2 it never fires.* | — |
 | `HoikeGossipMembersDown` | warning | any member in SWIM state `down` | 10m |
 | `HoikeGossipNoPeers` | info | fewer than two members alive | 30m |
 

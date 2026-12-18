@@ -284,6 +284,11 @@ byte-identical serial is fine — revocation wins. Write good-serial lists in th
 same hex form the CA uses (`openssl x509 -noout -serial`), and run
 `hoike check` against the bundle before it leaves the signer.
 
+> **Fixed on `main`, not yet released.** There `hoike sign` reads a serial as a
+> number, so `0A`, `000A`, `0x0a` and `00:0a` are one entry, signed as
+> revoked, and a line that is not a hexadecimal serial stops the run with
+> the file and line number instead of being skipped.
+
 ---
 
 ## 5. Steady state
@@ -650,8 +655,10 @@ certificate is re-read. hoike **monitors and invokes**; it does not itself
 obtain a new certificate. What your command does is your integration.
 
 One caveat: `check_interval_hours` is accepted by the configuration parser but
-is not consumed by anything. Setting it changes no behaviour. Treat the check
-cadence as `batch_interval` until that is wired up.
+is not consumed by anything in 0.3.2 and earlier. Setting it changes no
+behaviour there; treat the check cadence as `batch_interval`. It is fixed on
+`main`, not yet released: a CA with a `[ca.X.key_rotation]` block is checked
+on that interval between passes ([Key Rotation](./key-rotation.md)).
 
 Rotation is also reachable on demand: `POST /api/admin/rotate/{label}`, and
 `GET /api/admin/rotation` reports the current posture.
@@ -808,6 +815,23 @@ there is no dry run: the restart is the test. Do it on a signer
 while the edges have budget (§1), keep the previous configuration to hand, and
 on a combined node treat it as a change that can take the responder down.
 
+> **Fixed on `main`, not yet released.** Two things in this section change in
+> the next release.
+>
+> - `hoike check` becomes the dry run. On a signer or combined node it loads
+>   each CA's signing material as the first pass does and exits 1 with the
+>   message the node would stop with, for file, PKCS#11 and demo keys alike.
+>   It does not read the revocation source.
+> - A combined node whose first signing pass fails no longer exits. It
+>   prints `Initial signer pass failed: …` and `Continuing in combined
+>   mode`, serves the generation on disk, and retries at the next
+>   `batch_interval`. A signer still exits, and signing material the node
+>   cannot use still stops both modes before the first pass. The failure is
+>   counted in `hoike_signer_generation_failures_total{trigger="startup"}`
+>   and raises the `HoikeSignerPassFailing` alert.
+>
+> See [Release Notes](../releases/release-notes.md#unreleased).
+
 **Turning off SHA-1 CertIDs.** `allow_sha1_certid = false` (implied by the
 `cnsa-1.0` and `cnsa-2.0` profiles) forbids `certid_compat = "dual"` and
 `"sha1"`; the signer refuses to start and names the fix:
@@ -916,7 +940,11 @@ Collected from the sections above, for the person reading this at 3 a.m.:
   CRL-only signer answers `unauthorized` for good certificates.
 - A revoked serial that the good-serial list repeats with different
   zero-padding produces a duplicate entry key that only fails at load, not at
-  signing.
+  signing. Fixed on `main`, not yet released.
+- `server.mode` is not validated in 0.3.2 and earlier: a typo of `signer` or
+  `combined` runs as a node that never signs. Read the `Mode:` line of
+  `hoike check`. Fixed on `main`, not yet released, where a mistyped mode
+  refuses to start.
 - With a CRL source, a response's validity counts from the CRL's `thisUpdate`,
   not from when hoike signed it. Re-signing does not extend it; a newer CRL
   does. `validity_secs` must exceed the CA's CRL publication interval (§1).
@@ -924,10 +952,13 @@ Collected from the sections above, for the person reading this at 3 a.m.:
   does not fall back to serving the bundle already on disk. A CRL older than
   `validity_secs` and a `[crypto]` policy the key violates both do this. A
   failed pass on a node that is already running is only logged
-  (`signer_generation_failed`), and it keeps serving.
+  (`signer_generation_failed`), and it keeps serving. On `main`, not yet
+  released, a combined node no longer exits on a failed first pass; a signer
+  still does.
 - `hoike check` does not load file signing keys (0.3.1): a `[crypto]` policy
   violation or a key that does not match `sig_alg` passes the check and then
   refuses to start (§11). PKCS#11 keys are probed and do fail the check.
+  Fixed on `main`, not yet released.
 - `[crypto]` policy is signer-side. It does not filter what an edge admits or
   serves.
 - `certid_compat = "sha256"` answers `unauthorized` to SHA-1 CertID requests,

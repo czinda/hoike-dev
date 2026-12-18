@@ -69,7 +69,9 @@ There are no built-in accounts. See [Admin API and RBAC](../security/admin-api.m
 - **`edge`** — serves pre-signed responses from bundles, holds **no** private keys.
 - **`combined`** — runs both signer and edge in one process.
 
-> **An unrecognised `mode` is not rejected.** Only the exact strings `signer` and `combined` turn signing on; every other value — including a typo such as `"signr"` — passes validation (`hoike check` prints `Config: OK` and echoes the string back as `Mode:`) and runs as a serving-only node that never produces a bundle. Read the `Mode:` line of `hoike check` after every config change. Verified against 0.3.0; tracked under [Delivery Status](../releases/delivery-status.md#open-defects).
+> **An unrecognised `mode` is not rejected in 0.3.2 and earlier.** Only the exact strings `signer` and `combined` turn signing on; every other value — including a typo such as `"signr"` — passes validation (`hoike check` prints `Config: OK` and echoes the string back as `Mode:`) and runs as a serving-only node that never produces a bundle. Read the `Mode:` line of `hoike check` after every config change.
+>
+> **Fixed on `main`, not yet released.** There the value must be `edge`, `signer` or `combined`, exact lowercase; anything else, `Signer` included, fails `hoike check` and `hoike serve`. Check your configuration for a mistyped mode before the next upgrade. See [Release Notes](../releases/release-notes.md#unreleased).
 
 "Enclave" is not a fourth mode: an [air-gapped](air-gap.md) node is `mode = "edge"` with no management listeners configured.
 
@@ -313,7 +315,7 @@ This source synchronizes the certificate repository into the signer's [issuance 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `key_rotation.renew_before_days` | integer | `7` | Days before cert expiry to trigger a rotation warning. |
-| `key_rotation.check_interval_hours` | integer | `1` | **Parsed but not used in 0.3.0** — setting it changes nothing. The certificate is checked before startup and before every generation pass, so the effective cadence is `batch_interval`. |
+| `key_rotation.check_interval_hours` | integer | `1` | **Parsed but not used in 0.3.2 and earlier** — setting it changes nothing. The certificate is checked before startup and before every generation pass, so the effective cadence is `batch_interval`. Fixed on `main`, not yet released: there it sets how often the certificate is checked between passes, and `0` is refused. |
 | `key_rotation.rotation_command` | string | — | Shell command to execute when rotation is needed. Run as `sh -c "<command>"` with no arguments added — write the CA label, paths and anything else the script needs into the command string. |
 
 ```toml
