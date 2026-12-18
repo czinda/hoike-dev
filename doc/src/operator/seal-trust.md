@@ -54,7 +54,7 @@ signer_sha256   = "b71c…"
 
 The seal verifier implements a **bounded** certificate profile, not general PKIX path building:
 
-- Signature algorithms: ECDSA P-256 with SHA-256 and ML-DSA-44/65/87. On `main` since 0.3.1 also RSA, 2048–8192 bits, as RSASSA-PSS or PKCS#1 v1.5 with SHA-256, SHA-384 or SHA-512. An anchor may certify a signer of another algorithm than its own.
+- Signature algorithms: ECDSA P-256 with SHA-256 and ML-DSA-44/65/87. Since 0.3.2 also RSA, 2048–8192 bits, as RSASSA-PSS or PKCS#1 v1.5 with SHA-256, SHA-384 or SHA-512. An anchor may certify a signer of another algorithm than its own.
 - Anchors must carry CA basic constraints and a key usage permitting certificate signing.
 - Seal certificates must be within their validity period and carry an applicable key usage.
 - Only the directly-issued relationship is checked; intermediate chains, policy processing, and unknown critical extensions cause rejection.
@@ -73,7 +73,7 @@ Reversing steps 1 and 2 will reject every new bundle at the edge until the pin l
 
 ### Changing the seal algorithm
 
-On `main` since 0.3.1 (unreleased) the new seal key may be of a different
+Since 0.3.2 the new seal key may be of a different
 algorithm: ECDSA P-256, ML-DSA or RSA. The edge has no algorithm setting. A
 pin matches a certificate, and an anchor may certify a signer of another
 algorithm, so an existing classical seal CA can issue an ML-DSA seal
@@ -106,7 +106,7 @@ seal_cert = "/etc/hoike/keys/seal.crt"   # PEM or DER
 
 ### Key separation (enforced)
 
-Separation is proven, not assumed. ECDSA signers sign the domain-separated message `hoike:seal-ocsp-key-separation:v1`, verified under the seal public key, before any signing pass produces output. The same key material reached via different file paths or a symlink is rejected — the proof is over the key, not the name it was configured under. A failed proof fails the signing pass before anything is produced or published. In 0.3.1 an ML-DSA OCSP signer is algorithm-distinct from the P-256 seal key. On `main` since 0.3.1, where the seal key may be ML-DSA or RSA as well, the signing path compares the two public keys, which covers every pairing.
+Separation is proven, not assumed. ECDSA signers sign the domain-separated message `hoike:seal-ocsp-key-separation:v1`, verified under the seal public key, before any signing pass produces output. The same key material reached via different file paths or a symlink is rejected — the proof is over the key, not the name it was configured under. A failed proof fails the signing pass before anything is produced or published. In 0.3.1 an ML-DSA OCSP signer is algorithm-distinct from the P-256 seal key. Since 0.3.2, where the seal key may be ML-DSA or RSA as well, the signing path compares the two public keys, which covers every pairing.
 
 ### Seal certificate normalization and preflight
 

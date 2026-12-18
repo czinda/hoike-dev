@@ -12,7 +12,7 @@ conformance checks.
 | [RFC 9919](https://www.rfc-editor.org/rfc/rfc9919) | Lightweight OCSP Profile for High Volume Environments | Primary operating profile: pre-production, unauthorized semantics, byKey ResponderID, SHA-256 CertID, HTTP caching | Fully implemented |
 | [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654) | OCSP Nonce Extension | Nonce length validation, rejection rules | Fully implemented |
 | [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280) | Internet X.509 PKI Certificate and CRL Profile | AIA `id-ad-ocsp`, responder certificate profile, `id-pkix-ocsp-nocheck` | Referenced for certificate validation |
-| [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652) | Cryptographic Message Syntax (CMS) | CMS `SignedData` seal on ahu bundles: ECDSA P-256 in releases; on `main` since 0.3.1 also ML-DSA (RFC 9882) and RSA, as RSASSA-PSS or PKCS#1 v1.5 | Fully implemented |
+| [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652) | Cryptographic Message Syntax (CMS) | CMS `SignedData` seal on ahu bundles: ECDSA P-256; since 0.3.2 also ML-DSA (RFC 9882) and RSA, as RSASSA-PSS or PKCS#1 v1.5 | Fully implemented |
 | [RFC 4533](https://www.rfc-editor.org/rfc/rfc4533) | LDAP Content Synchronization Operation | 389 DS syncrepl source for Dogtag certificate repositories | Fully implemented |
 
 ## RFC 6960 -- OCSP base protocol
@@ -85,6 +85,16 @@ unless noted.
 | Authority Information Access (AIA) `id-ad-ocsp` | 4.2.2.1 | Used by clients to discover hoike endpoints |
 | CRL parsing for revocation status | 5 | CRL entries consumed by signer for revoked status |
 | `id-pkix-ocsp-nocheck` in responder cert | 4.2.2.1 | Delegated responder certificates include this extension |
+
+## Client interoperability
+
+What third-party clients report when they query hoike and verify the answer
+is on its own page: [Client Interoperability](./interop.md). Three results
+bear on the tables above: delegated responder certificates verify in every
+client tested; a `certid_compat = "sha256"` bundle is answered
+`unauthorized` to clients that send SHA-1 CertIDs, which is most of them by
+default; and RSASSA-PSS responses are not verified by Go's or Python's OCSP
+libraries.
 
 ## Conformance test suite
 

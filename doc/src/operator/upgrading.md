@@ -25,18 +25,32 @@ hoike check --config /etc/hoike/hoike.toml
 
 `hoike check` is read-only; it never creates or changes state. Every change below is visible to it.
 
-> **0.3.1 (2026-12-17) is the current release.** It adds signature algorithms and a `[crypto]` policy, and it tightens two checks: a signing key that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key, now fail the signing pass instead of producing unverifiable responses; a PKCS#11 signer is probed at startup and refuses to start if the token cannot serve the configuration. Run `hoike check` with the new build before moving a signer to it, and note that `hoike check` does not load file signing keys, so a file-key or policy problem only shows at the first signing pass. A 0.3.0 binary rejects a configuration containing `[crypto]`, so remove that section before backing out. Everything else on this page applies to both 0.3.0 and 0.3.1. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
+> **0.3.1 (2026-12-17)** adds signature algorithms and a `[crypto]` policy, and it tightens two checks: a signing key that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key, now fail the signing pass instead of producing unverifiable responses; a PKCS#11 signer is probed at startup and refuses to start if the token cannot serve the configuration. Run `hoike check` with the new build before moving a signer to it, and note that `hoike check` does not load file signing keys, so a file-key or policy problem only shows at the first signing pass. A 0.3.0 binary rejects a configuration containing `[crypto]`, so remove that section before backing out. Everything else on this page applies to 0.3.0, 0.3.1 and 0.3.2. See [Signature Algorithms and Crypto Policy](crypto-policy.md).
 
-> **After 0.3.1 (on `main`, not yet released): seal algorithms.** The next
-> release lets the seal key be ML-DSA or RSA as well as P-256. A deployment
-> that keeps a P-256 seal under the `compatibility` or `enterprise` policy
-> has nothing to do. Two cases need planning. `[crypto] policy` will govern
-> the seal key and refuse one outside the profile, so a signer on
-> `high-assurance`, `cnsa-1.0`, `pqc-only` or `cnsa-2.0` with a P-256 seal
-> stops signing after that upgrade until its seal key is replaced. And edges
-> on 0.3.1 or earlier refuse ML-DSA and RSA seals, so every edge is upgraded
-> before a seal changes algorithm. See
-> [Changing the seal key or algorithm](operations.md#changing-the-seal-key-or-algorithm).
+> **0.3.2 (2026-12-17) is the current release.** It lets the seal key be
+> ML-DSA or RSA as well as P-256, and it loads ML-DSA signing keys in the
+> encoding OpenSSL writes. A deployment that keeps a P-256 seal under the
+> `compatibility` or `enterprise` policy has nothing to do. Three cases need
+> planning:
+>
+> - **A strict policy with a P-256 seal.** `[crypto] policy` now governs the
+>   seal key and refuses one outside the profile, so a signer on
+>   `high-assurance`, `cnsa-1.0`, `pqc-only` or `cnsa-2.0` with a P-256 seal
+>   stops signing on 0.3.2 until its seal key is replaced. `hoike check` with
+>   the new binary says so before anything is signed.
+> - **Changing the seal algorithm.** Edges on 0.3.1 or earlier refuse ML-DSA
+>   and RSA seals, so every edge is upgraded before a seal changes algorithm.
+>   See
+>   [Changing the seal key or algorithm](operations.md#changing-the-seal-key-or-algorithm).
+> - **A customised web UI.** The UI and admin API now send security headers.
+>   A `static_dir` UI that loads scripts, styles or fonts from another origin
+>   is blocked by the Content-Security-Policy; serve those assets from the
+>   same origin.
+>
+> Backing out has one-way parts: a 0.3.1 binary rejects a configuration that
+> contains `seal_alg`, cannot load an ML-DSA or RSA seal key, and does not
+> admit a bundle sealed with either. Red Hat Enterprise Linux is supported
+> from RHEL 10; see [Release Artifacts](../releases/artifacts.md).
 
 ## Order and procedure
 

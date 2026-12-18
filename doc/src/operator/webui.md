@@ -89,4 +89,44 @@ Role-based access controls which pages and actions are available:
 - React Router 7 (client-side routing)
 - Pure React state management (useState, useEffect, useContext)
 
-The UI has no automated tests of its own yet: CI type-checks and builds it, and a high or critical npm advisory blocks a release. The licence notices of the npm packages it is built from ship in `THIRD-PARTY-LICENSES.md` from the release after 0.3.0.
+## Security headers
+
+Since 0.3.2 the UI is served with a Content-Security-Policy that allows
+scripts, styles, fonts and API calls from the same origin only and forbids
+framing, with `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
+`Referrer-Policy: no-referrer`. The full list is under
+[Admin API and RBAC](../security/admin-api.md#response-headers).
+
+A `static_dir` UI gets the same headers. **A customised UI that loads
+scripts, styles or fonts from another origin is blocked by the policy** —
+serve them from the same origin. The application shell is served `no-cache`
+and content-hashed assets `immutable`, so an upgraded server is not masked by
+a cached old console.
+
+## Tests
+
+Since 0.3.2 the UI has 55 unit and component tests (Vitest and Testing
+Library: the API client, session lifetime, role gating in the shell, and the
+Dashboard, Gossip and Signing pages) and a Chromium smoke test that drives a
+real combined node with the embedded UI — login, every page, a signing pass,
+and a viewer being refused — and fails on any Content-Security-Policy
+violation. Both run in CI, with lint, on every pull request.
+
+```sh
+cd webui
+npm run lint
+npm test
+```
+
+Not covered: the Bundles upload pages (inspect, verify, diff, apply), the
+CAs, Query and Config pages, an accessibility audit, and any browser but
+Chromium ([czinda/hoike#32](https://github.com/czinda/hoike/issues/32)).
+
+The smoke test found three defects, fixed in 0.3.2: a CA appeared twice on
+the Dashboard and Bundles page under the default `certid_compat = "dual"`;
+the console header was white text on a light background; and a missing asset
+was answered with the application shell.
+
+A high or critical npm advisory blocks a release. The licence notices of the
+npm packages the UI is built from ship in `THIRD-PARTY-LICENSES.md` since
+0.3.1.

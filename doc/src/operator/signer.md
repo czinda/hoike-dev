@@ -283,7 +283,7 @@ seal_cert = "/etc/hoike/keys/seal.crt"   # PEM or DER
 
 In 0.3.1 and earlier the seal key is an ECDSA P-256 PKCS#8 file.
 
-On `main` since 0.3.1 (unreleased) it may also be ML-DSA-44/65/87 or RSA
+Since 0.3.2 it may also be ML-DSA-44/65/87 or RSA
 (2048–8192 bits). The type is read from the file, so a P-256 or ML-DSA key
 needs no other setting. An RSA key seals with RSASSA-PSS and SHA-256 unless
 `seal_alg` names another form:
@@ -305,7 +305,7 @@ has the procedure.
 
 ### Key separation
 
-The seal key must be **cryptographically distinct** from the CA's OCSP signing key. ECDSA signers prove this at every signing pass by signing the domain-separated message `hoike:seal-ocsp-key-separation:v1`, which hoike verifies under the seal public key. The same key material reached via different paths or symlinks is rejected — the proof is over the key, not the file name. A failed proof fails the signing pass before anything is produced or published. On `main` since 0.3.1, where both keys may be of any supported algorithm, the signing path compares the two public keys, which covers every pairing.
+The seal key must be **cryptographically distinct** from the CA's OCSP signing key. ECDSA signers prove this at every signing pass by signing the domain-separated message `hoike:seal-ocsp-key-separation:v1`, which hoike verifies under the seal public key. The same key material reached via different paths or symlinks is rejected — the proof is over the key, not the file name. A failed proof fails the signing pass before anything is produced or published. Since 0.3.2, where both keys may be of any supported algorithm, the signing path compares the two public keys, which covers every pairing.
 
 ### Seal preflight
 
