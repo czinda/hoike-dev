@@ -568,8 +568,9 @@
              <code>cryptoki</code> &mdash; batch signing and live nonce signing
              (<code>nonce_policy = "live"</code>) with PKCS#11 keys; the private
              key never leaves the module. Tested with Kryoptic; documented paths
-             for Thales Luna, Entrust nShield, Utimaco, and FutureX. Interactive
-             PIN prompt for production.</p>
+             for Thales Luna, Entrust nShield, Utimaco, and FutureX. The server
+             reads the PIN from an environment variable (<code>pin_env</code>)
+             and never prompts.</p>
         </div>
         <div class="feature-card">
           <h3>Air-Gap Ready</h3>
@@ -682,8 +683,7 @@
           <p>October 2026 promise-to-code audit closed all 12 findings:
              fail-closed bundle admission, seal/OCSP key separation, exclusive
              state writers. <code>cargo audit</code> and <code>cargo deny</code>
-             gate every pull request; the audit reports zero vulnerabilities at
-             0.3.0.</p>
+             gate every pull request.</p>
         </div>
         <div class="feature-card">
           <h3>Crypto Agility (0.3.1)</h3>
@@ -743,7 +743,7 @@
     <div class="container">
       <div class="section-header">
         <h2 class="section-title">Up and Running in Minutes</h2>
-        <p class="section-subtitle">Sign a bundle, inspect it, start the responder, ask it a question. Abridged output from hoike 0.3.0.</p>
+        <p class="section-subtitle">Sign a bundle, inspect it, start the responder, ask it a question. Abridged output from hoike 0.3.2.</p>
       </div>
       <div class="terminal">
         <div class="terminal-bar">
