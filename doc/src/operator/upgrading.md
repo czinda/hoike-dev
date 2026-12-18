@@ -19,7 +19,7 @@ the [migration contract](https://github.com/czinda/hoike/blob/main/docs/review-r
 Start by running the new binary against your existing configuration:
 
 ```sh
-hoike --version      # hoike 0.3.1
+hoike --version      # hoike 0.3.2
 hoike check --config /etc/hoike/hoike.toml
 ```
 
