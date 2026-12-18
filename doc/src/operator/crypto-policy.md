@@ -249,9 +249,17 @@ policy 'cnsa-2.0' forbids sha256 in ecdsa-with-sha256 signatures
 > unknown profile name, and for PKCS#11 keys the token probe applies the
 > policy. But a file-key configuration that violates its profile passes
 > `hoike check` with exit 0 and then fails when `hoike serve` runs its first
-> signing pass — the signer does not start. Measured on a build of `main`:
-> `policy = "cnsa-2.0"` with an `rsa-pss-sha256` file key. Until `check`
-> covers this, start the signer once in staging after changing `[crypto]`.
+> signing pass — the signer does not start. Measured with
+> `policy = "cnsa-2.0"` and an `rsa-pss-sha256` file key. On 0.3.2 and
+> earlier, start the signer once in staging after changing `[crypto]`.
+>
+> **Fixed on `main`, not yet released.** There `hoike check` loads each CA's signing
+> material as the first pass does — the key, the policy against `sig_alg`
+> and `certid_compat`, the responder certificate, the seal pair — and exits
+> 1 with the message the node would stop with. `hoike serve` runs the same
+> check before its first pass, so the message begins `Signing material
+> preflight failed for <label>:` in place of `Initial signer pass failed:`.
+> See [Release Notes](../releases/release-notes.md#unreleased).
 
 SHA-1 *signatures* are never generated under any profile. SHA-1
 *CertIDs* are a separate switch; `cnsa-1.0` and `cnsa-2.0` turn them off, so
@@ -280,10 +288,11 @@ What the policy is **not**:
 
 Both are improvements, and both can turn a configuration that "worked" on
 0.3.0 — in the sense of producing bundles — into one that refuses to sign.
-`hoike check` will not tell you in advance: it does not load file signing
-keys, so a mismatched key passes the check and the node then exits at its
-first signing pass. Try the new build against a copy of the signer's
-configuration before upgrading the real one.
+On 0.3.2 and earlier `hoike check` will not tell you in advance: it does not
+load file signing keys, so a mismatched key passes the check and the node
+then exits at its first signing pass. Try the new build against a copy of the
+signer's configuration before upgrading the real one. On `main`, not yet
+released, `hoike check` loads the key and reports both failures.
 
 ## Operating these settings
 
@@ -296,7 +305,8 @@ covers what changing them does to a running deployment. In short:
   **exit at startup**, even with a valid bundle on disk. Change the key and
   algorithm first, tighten the policy last.
 - `hoike check` catches a violation for PKCS#11 keys (the token probe applies
-  the policy) and not for file keys.
+  the policy) and, on 0.3.2 and earlier, not for file keys. On `main`, not
+  yet released, it catches both.
 - Turning off SHA-1 CertIDs requires `certid_compat = "sha256"`, after which
   a SHA-1 CertID request — the default of OpenSSL, NSS, Go and Java — is
   answered `unauthorized`

@@ -95,7 +95,8 @@ source instead (see [Revocation Sources](../operator/revocation-sources.md)).
 > (`0A` versus `000A`) is treated as a second entry for the same
 > certificate: `hoike sign` succeeds, and the bundle is then rejected at
 > load with `duplicate entry key`. `openssl x509 -noout -serial`, as
-> above, produces the right form.
+> above, produces the right form. This is fixed on `main`, not yet
+> released: there the two spellings are one entry, signed as revoked.
 
 ## 4. Sign an ahu bundle
 

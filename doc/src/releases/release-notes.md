@@ -10,6 +10,104 @@ Status words on this page describe *implementation*, never production
 qualification or any certification. [Delivery Status](./delivery-status.md)
 separates what is built from what is qualified.
 
+## Unreleased
+
+On `main` since 2026-12-18, in no release yet
+([czinda/hoike#69](https://github.com/czinda/hoike/pull/69)). This section
+describes a build of `main`. 0.3.2 and earlier behave as their own sections
+say, and the artifacts and Rust API pages on this site are still 0.3.2.
+
+The four defects that 0.3.2 carried forward are fixed, and a combined node no
+longer stops answering OCSP because its first signing pass failed.
+
+### Check before upgrading
+
+Three changes can stop a node or a script that ran on 0.3.2. Each error names
+the fix. Run `hoike check` on every node before upgrading it.
+
+- **A mistyped `server.mode` refuses to start.** The value is `edge`,
+  `signer` or `combined`, exact lowercase. `Signer` and `signr` both fail
+  with `invalid server.mode "signr" — expected one of: edge, signer, combined
+  (exact lowercase)`. On 0.3.2 such a node started and never signed.
+- **An unreadable line in `--good-serials` stops `hoike sign`.** The error
+  names the file and line, and nothing is written. 0.3.2 skipped the line
+  with a warning. Blank lines and `#` comments are still skipped.
+- **`key_rotation.check_interval_hours = 0` is a configuration error.**
+
+One change removes a signal a supervisor may rely on:
+
+- **A combined node keeps serving when its first signing pass fails.** It
+  prints `Initial signer pass failed: …` and `Continuing in combined mode`,
+  serves the generation already on disk, and retries at the next
+  `batch_interval`. On 0.3.2 it exited, so a revocation source that was down
+  at restart took OCSP down with a valid bundle on disk. A `signer` still
+  exits. A combined node with no loadable generation still exits. Signing
+  material the node cannot use still stops both modes, before the first
+  pass. **Watch the new metric or the audit event in place of the exit.**
+
+### Fixed
+
+- **`hoike check` loads signing material the way the first pass does**
+  ([#14](https://github.com/czinda/hoike/issues/14)). On a signer or combined
+  node it loads each CA's signing key (file, PKCS#11 or demo), applies
+  `[crypto]` policy to `sig_alg` and `certid_compat`, checks that
+  `responder_cert` certifies the key, and loads the seal pair and the
+  live-nonce signer. It prints a `Signing Material` section and exits 1 with
+  the message `hoike serve` would stop with. `hoike serve` runs the same
+  check before its first pass. It does not read the revocation source, so it
+  cannot say the source is reachable or fresh.
+- **An unrecognised `server.mode` is refused**
+  ([#13](https://github.com/czinda/hoike/issues/13)). `hoike check` also
+  prints what the mode implies: `produces bundles: yes`, or `no, holds no
+  signing key`.
+- **One serial is one entry, however it is written**
+  ([#12](https://github.com/czinda/hoike/issues/12)). `0A`, `000A`, `0x0a`
+  and `00:0a` are the same serial in a CRL and in `--good-serials`. A serial
+  in both is signed once, as revoked, and `hoike sign` prints how many there
+  were. The generator and the `ahu` bundle builder refuse a repeated entry
+  key, so no caller can write the bundle that 0.3.2 wrote.
+- **`key_rotation.check_interval_hours` takes effect**
+  ([#11](https://github.com/czinda/hoike/issues/11)). A CA with a
+  `[ca.X.key_rotation]` block and a `responder_cert` is checked on that
+  interval between signing passes, and `rotation_command` runs when it is
+  due. `hoike check` prints the resulting cadence.
+
+### Added
+
+- **`hoike_signer_generation_failures_total{trigger}`** counts failed signing
+  passes by `startup`, `scheduled`, `urgent`, `on_demand` and
+  `on_demand_all`. Every trigger is exported at zero from startup.
+- **`HoikeSignerPassFailing`**, a warning in the shipped alert rules. It
+  fires on a failed pass in the last hour, and on a node that started on a
+  failed first pass until a later pass succeeds.
+- The `signer_generation_failed` audit event carries `trigger = "startup"`
+  for the pass at startup.
+
+### Changed
+
+- A signing pass runs `batch_interval` seconds after the previous one. With
+  `urgent_revocation` on, 0.3.2 rounded that up to a multiple of the
+  300-second urgent poll.
+
+### Also on `main`
+
+- **TLS for the PostgreSQL and MariaDB issuance mirrors**, from a separate
+  change. `sslmode=verify-full` and `ssl-mode=VERIFY_IDENTITY` connect over
+  TLS and verify the server against the CA named by `mirror_tls_ca`. The
+  mirror pages of this site still describe 0.3.2, which refuses every
+  TLS-requesting DSN. The
+  [changelog](https://github.com/czinda/hoike/blob/main/CHANGELOG.md) has
+  the detail, including that the MariaDB client also trusts the public web
+  roots.
+- **The image scan accepts one unfixed finding until 2027-01-17**:
+  CVE-2026-146838 in the base image's `libc6`, for which Debian 13 has no
+  fixed package as of 2026-12-18. Every other HIGH or CRITICAL finding still
+  fails the scan.
+
+At the merge, 437 tests pass on default features and 492 with
+`tls,metrics,pkcs11,dogtag-sync`, the PKCS#11 tests against SoftHSM2 and
+Kryoptic.
+
 ## 0.3.2 — 2026-12-17
 
 Released as tag `v0.3.2`: four archives and `ghcr.io/czinda/hoike:0.3.2`.
@@ -141,7 +239,8 @@ interoperability matrix run in CI. The bundle format version is unchanged.
 
 ### Known issues carried forward
 
-Open against 0.3.1 and not fixed in 0.3.2:
+Open against 0.3.1 and not fixed in 0.3.2. All four are fixed on `main` and
+ship in the next release; see [Unreleased](#unreleased).
 
 - `hoike check` does not load file **signing** keys or apply `[crypto]`
   policy to them, so a file signing key that violates the policy shows at
@@ -257,12 +356,13 @@ artifacts.
   page showed `hoike sign` with flags that do not exist, and a `--seal-key`
   example with an ML-DSA key, which every release rejects.
 
-Two defects were found while checking this site against the binaries and are
-**open**: an unrecognised `server.mode` is accepted and runs serving-only, so
+Two defects were found while checking this site against the binaries and were
+open at this release (both are fixed on `main` after 0.3.2; see
+[Unreleased](#unreleased)): an unrecognised `server.mode` is accepted and runs serving-only, so
 a typo of `signer` or `combined` silently disables signing; and on 0.3.1
 `hoike check` does not load file signing keys, so a key or `[crypto]` policy
 problem passes the check and the node then exits at its first signing pass.
-See [Delivery Status](./delivery-status.md#open-defects).
+See [Delivery Status](./delivery-status.md#fixed-on-main-not-yet-released).
 
 ## 0.3.0 — 2026-12-16
 
@@ -403,7 +503,8 @@ See [Release Artifacts](./artifacts.md#known-issues-in-the-030-artifacts): the
 and the archives and image carry no licence texts (fixed for the next
 release).
 
-Two defects in the software itself are recorded and open:
+Two defects in the software itself were recorded and open at this release.
+Both are fixed on `main` after 0.3.2; see [Unreleased](#unreleased).
 
 - **`key_rotation.check_interval_hours` does nothing.** The key is parsed and
   never read. The responder certificate is checked before startup and before

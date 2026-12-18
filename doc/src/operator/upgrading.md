@@ -103,6 +103,8 @@ The systemd units, the RPM template and the compose example all use `/var/lib/ho
 - `key_rotation.check_interval_hours` is parsed and ignored; the certificate is checked every `batch_interval`.
 - A revoked serial repeated in `hoike sign --good-serials` with different zero-padding produces a bundle that is rejected at load. Run `hoike check` on a bundle before it leaves the signer.
 
+Both are fixed on `main`, not yet released, along with an unvalidated `server.mode` and a `hoike check` that did not load file signing keys. The next release therefore refuses three things 0.3.2 accepts: a mistyped or capitalised `server.mode`, a line in `--good-serials` that is not a hexadecimal serial, and `check_interval_hours = 0`. Fix those in your configuration and scripts before the next upgrade. See [Release Notes](../releases/release-notes.md#unreleased).
+
 ## The issuance mirror
 
 Between the 0.2.0 tag and 0.3.0, hoike gained the SQL issuance mirror for directory-backed sources ([The Issuance Mirror](../architecture/issuance-mirror.md)). Four things change for a `dogtag-sync` deployment:
