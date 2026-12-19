@@ -170,9 +170,14 @@ Each `[[ca]]` section configures one CA whose certificates this responder handle
 |-----|------|---------|-------------|
 | `label` | string | **required** | Unique, non-empty label for this CA. Used in logs, metrics, and bundle filenames, so it may not be `.`, `..`, or contain `/` or `\`. |
 | `bundle_file` | string | — | Explicit path to this CA's ahu bundle. When omitted, the edge locates the bundle within `bundle_dir` by `label`. |
-| `issuer_name_hash` | string (hex) | — | Hex-encoded `issuerNameHash` for explicit routing. When absent it is extracted from the loaded bundle manifest. |
-| `issuer_key_hash` | string (hex) | — | Hex-encoded `issuerKeyHash` for explicit routing. When absent it is extracted from the loaded bundle manifest. |
+| `issuer_name_hash` | string (hex) | — | **Do not set.** Parsed and never used in 0.3.2 and earlier: it restricts nothing. On `main`, not yet released, a configuration that sets it is refused. |
+| `issuer_key_hash` | string (hex) | — | **Do not set.** As `issuer_name_hash`. |
 | `source` | table | required for signer/combined | Revocation data source. See [Source types](#source-types). |
+
+A CA is routed by the issuer hashes in its admitted bundle's manifest, and by
+nothing in this table. To restrict which producer and seal signer may supply
+a CA's scope, use `[[storage.seal_authorizations]]`
+([Seal Trust](seal-trust.md)), which is enforced when a bundle is admitted.
 
 ### Signer identity inputs
 

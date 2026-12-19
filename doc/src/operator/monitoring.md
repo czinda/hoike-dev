@@ -41,7 +41,7 @@ Every metric the server emits. Names and labels are from
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `hoike_requests_total` | counter | `ca`, `method`, `status` | OCSP requests processed. `method` is `get` or `post`. `status` is `good`, `revoked`, `unknown`, `unauthorized`, `malformed`, `internalError`, `tryLater` or `forwarded`. |
+| `hoike_requests_total` | counter | `ca`, `method`, `status` | OCSP requests processed. `method` is `get` or `post`. `status` is `good`, `revoked`, `unknown`, `unauthorized`, `malformed`, `internalError`, `tryLater` or `forwarded`. In 0.3.2 and earlier `forwarded` also counts a `tryLater` or `internalError` the node generated itself while forwarding; on `main`, not yet released, it means the upstream's answer was relayed. |
 | `hoike_request_duration_seconds` | histogram | `ca` | Request processing latency. |
 | `hoike_certid_hash_alg_total` | counter | `ca`, `alg` | CertID `hashAlgorithm` OIDs seen in requests. `1.3.14.3.2.26` is SHA-1 — watch it fall before narrowing `certid_compat`. |
 | `hoike_nonce_requests_total` | counter | `ca`, `policy`, `outcome` | Nonce handling outcomes: `ignored`, `forwarded`, `live` or `rejected`. |

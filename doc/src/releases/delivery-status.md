@@ -76,7 +76,8 @@ means qualified in production, and it is not a certification claim.
 
 ## Fixed on `main`, not yet released
 
-Merged on 2026-12-18 ([czinda/hoike#69](https://github.com/czinda/hoike/pull/69)).
+Merged on 2026-12-18 ([czinda/hoike#69](https://github.com/czinda/hoike/pull/69),
+[czinda/hoike#72](https://github.com/czinda/hoike/pull/72)).
 **0.3.2 and earlier still have each defect**; the workaround applies until
 the next release. [Release Notes](./release-notes.md#unreleased) describes
 the new behaviour.
@@ -87,6 +88,10 @@ the new behaviour.
 | C12 — a revoked serial repeated in `--good-serials` with different zero-padding yields a duplicate entry key ([#12](https://github.com/czinda/hoike/issues/12)) | `hoike sign` succeeds; the bundle is rejected at load. | One serial is one entry, signed as revoked. An unreadable line stops `hoike sign`. | Use the CA's own hex form; run `hoike check` on the bundle before transfer. |
 | C17 — an unrecognised `server.mode` is accepted ([#13](https://github.com/czinda/hoike/issues/13)) | A typo of `signer` or `combined` validates and runs as a node that never signs. | Anything but `edge`, `signer` or `combined`, exact lowercase, fails `hoike check` and `hoike serve`. | Read the `Mode:` line of `hoike check`; alert on bundle age ([Monitoring](../operator/monitoring.md)). |
 | C18 — `hoike check` does not load file signing keys ([#14](https://github.com/czinda/hoike/issues/14)) | A `[crypto]` policy violation, or a file key that does not match `sig_alg`, passes `hoike check`; the node exits at its first signing pass, and a combined node stops serving too. | `hoike check` loads the signing material as the first pass does and fails first. A combined node whose first pass fails serves the generation on disk. | Treat the restart as the test; tighten policy last ([runbook §11](../operator/operations.md#signature-algorithm-and-cryptographic-policy-031)). |
+| A miss is judged by the configured completeness, not the generation being served ([#59](https://github.com/czinda/hoike/issues/59)) | For a nonce request, a node whose CA is configured `authoritative-complete` signs (or an edge forwards for) a fresh `unknown` even when the generation it serves was downgraded to `partial` or has expired. | The configuration and the admitted bundle must both claim completeness; outside the generation's window the answer is `tryLater`; a signed `unknown` ends at the generation's `nextUpdate`. | Alert on `hoike_completeness_downgrades_total` and on bundle expiry, and treat either as "this CA's `unknown` answers are not reliable" ([Monitoring](../operator/monitoring.md)). Affects only CAs configured `authoritative-complete` with `nonce_policy` `live` or `forward`. |
+| A CertID with the digest parameter absent misses an entry stored with NULL ([#60](https://github.com/czinda/hoike/issues/60)) | The client is answered `unauthorized` — or a signed `unknown` on an authoritative live scope — for a certificate the bundle holds. | Both encodings find the same entry, pre-signed and live. | None on the server. The five clients in [Client Interoperability](../compliance/interop.md) found their entries on 0.3.2 in every tested configuration, so they send the stored form there. |
+| `[[ca]] issuer_name_hash` / `issuer_key_hash` are parsed and never used ([#62](https://github.com/czinda/hoike/issues/62)) | Setting them restricts nothing; the CA is routed by its bundle's manifest. | Either setting is refused at load, with a pointer to `[[storage.seal_authorizations]]`. | Do not rely on them. Delete them before the next upgrade. |
+| A local error while forwarding is counted as `forwarded` ([#63](https://github.com/czinda/hoike/issues/63)) | `hoike_requests_total{status="forwarded"}` includes the `tryLater` and `internalError` answers the node generated itself. | The label is the answer the client was sent. | Watch the upstream signer directly; do not read `forwarded` as success. |
 
 ## Open defects
 

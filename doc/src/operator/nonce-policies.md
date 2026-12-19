@@ -34,6 +34,21 @@ No-entry serials are handled by completeness:
 - **`completeness = "authoritative-complete"`** — the scope provably covers every certificate the CA issued, so a serial with no stored entry was never issued. The edge forwards the no-entry request to the scope's `forward_to` signer, which synthesizes a signed RFC 6960 `certStatus: unknown` response for it.
 - **`completeness = "partial"`** — the edge cannot prove a serial with no entry was never issued, so the request is answered locally with the unsigned `unauthorized` error.
 
+> **In 0.3.2 and earlier this follows the configured value only.** A node
+> whose CA is configured `authoritative-complete` forwards for, or signs, a
+> fresh `unknown` even when the generation it is serving was downgraded to
+> `partial` by the signer, or has expired
+> ([#59](https://github.com/czinda/hoike/issues/59)). The same applies to
+> `nonce_policy = "live"`.
+>
+> **Fixed on `main`, not yet released.** There a scope is
+> `authoritative-complete` only when the configuration and the admitted
+> bundle both say so. A downgraded generation is answered `unauthorized`
+> with no signing and no forwarding; a nonce request before the generation's
+> `thisUpdate` or at or after its `nextUpdate` is answered `tryLater`; and a
+> signed `unknown` never outlives the generation's `nextUpdate`. See
+> [Release Notes](../releases/release-notes.md#unreleased).
+
 The `forward_to` URL is **required** when `nonce_policy = "forward"`. It must point to a signer (or combined-mode node) that has the signing keys for this CA.
 
 ### `live`

@@ -250,6 +250,23 @@ If the entry key is not found in the index:
   out-of-scope CertID is answered with the unsigned `unauthorized` error --
   the edge never fabricates a `good` for a serial it cannot see.
 
+> **0.3.2 and earlier have two defects on this path**, both fixed on `main`
+> and not yet released ([Release Notes](../releases/release-notes.md#unreleased)).
+>
+> - "Authoritative-complete" is read from the configuration alone, in a
+>   second look at the loaded bundles, with no validity window. A generation
+>   the signer downgraded to `partial`, or an expired one, still gets a
+>   signed or forwarded `unknown`
+>   ([#59](https://github.com/czinda/hoike/issues/59)). On `main` the entry
+>   search and the scope come from one snapshot, the admitted manifest must
+>   claim completeness too, and outside the window the answer is `tryLater`.
+> - The entry key is SHA-256 over the CertID bytes as sent, so a CertID whose
+>   digest algorithm has no parameter misses an entry stored with a NULL
+>   parameter, and the reverse
+>   ([#60](https://github.com/czinda/hoike/issues/60)). On `main` a miss on
+>   the exact key is followed by one lookup under the other encoding, for
+>   SHA-1 and the SHA-2 family. Stored keys and signed bytes are unchanged.
+
 ## HTTP response headers
 
 hoike sets response headers per RFC 9919 Section 6 and Section 7.2:
@@ -284,6 +301,7 @@ hoike edge nodes.
 | Out-of-scope CertID (no matching CA) | `unauthorized` (6) | 200 |
 | No entry, partial scope or no nonce | `unauthorized` (6) | 200 |
 | No entry, authoritative-complete + nonce | Signed response, `certStatus: unknown` | 200 |
+| No entry, authoritative-complete + nonce, generation outside its window (`main` only) | `tryLater` (3) | 200 |
 | Request too large | `malformedRequest` (1) | 200 |
 | Server error | `internalError` (2) | 200 |
 
