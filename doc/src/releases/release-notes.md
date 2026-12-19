@@ -13,17 +13,33 @@ separates what is built from what is qualified.
 ## Unreleased
 
 On `main` since 2026-12-18, in no release yet
-([czinda/hoike#69](https://github.com/czinda/hoike/pull/69)). This section
+([czinda/hoike#69](https://github.com/czinda/hoike/pull/69),
+[czinda/hoike#72](https://github.com/czinda/hoike/pull/72)). This section
 describes a build of `main`. 0.3.2 and earlier behave as their own sections
 say, and the artifacts and Rust API pages on this site are still 0.3.2.
 
 The four defects that 0.3.2 carried forward are fixed, and a combined node no
 longer stops answering OCSP because its first signing pass failed.
 
+Four defects found after 0.3.2 in the serving path are fixed as well. Two of
+them could produce a wrong answer: a node could sign `unknown` for a serial
+from a generation that no longer supported that claim, and a request whose
+CertID left out the digest algorithm's NULL parameter missed the entry it
+named. 0.3.2 and earlier have both.
+
 ### Check before upgrading
 
-Three changes can stop a node or a script that ran on 0.3.2. Each error names
+Four changes can stop a node or a script that ran on 0.3.2. Each error names
 the fix. Run `hoike check` on every node before upgrading it.
+
+- **`issuer_name_hash` and `issuer_key_hash` under `[[ca]]` refuse to
+  load**, whatever their value
+  ([#62](https://github.com/czinda/hoike/issues/62)). Delete both lines.
+  Nothing about routing changes: the two settings were parsed and never
+  read, and a CA has always been routed by the scopes in its admitted
+  bundle's manifest. To restrict which producer and seal signer may supply a
+  CA's scope, use `[[storage.seal_authorizations]]`
+  ([Seal Trust](../operator/seal-trust.md)).
 
 - **A mistyped `server.mode` refuses to start.** The value is `edge`,
   `signer` or `combined`, exact lowercase. `Signer` and `signr` both fail
@@ -47,6 +63,37 @@ One change removes a signal a supervisor may rely on:
 
 ### Fixed
 
+- **A serial the bundle does not hold is answered from the generation being
+  served** ([#59](https://github.com/czinda/hoike/issues/59)). Whether such a
+  serial may be called `unknown` was decided by the CA's *configured*
+  `completeness`, without the generation's own claim or its validity window.
+  On 0.3.2 a node serving a generation the signer had downgraded to
+  `partial`, or one that had expired, still signs a fresh `unknown` for a
+  nonce request, and an edge still forwards for one. Now a scope is
+  `authoritative-complete` only when the configuration and the admitted
+  bundle both say so, a nonce request outside the generation's window is
+  answered `tryLater`, and a signed `unknown` never outlives the
+  generation's `nextUpdate`. A downgraded generation is answered
+  `unauthorized` on every node that admits it until a complete one replaces
+  it.
+- **CertIDs match with or without the NULL digest parameter**
+  ([#60](https://github.com/czinda/hoike/issues/60)). Clients encode the
+  digest algorithm in a CertID with a NULL parameter or with none; both name
+  the same certificate. Bundles store the NULL form, and on 0.3.2 a request
+  in the other form misses: `unauthorized`, or a signed `unknown` on an
+  authoritative live scope, for a certificate the bundle holds. Both forms
+  now find the same entry, pre-signed and live, over GET and POST, for SHA-1
+  and SHA-224/256/384/512. Bundles and signed bytes do not change.
+- **Forwarding nodes count the answer the client was sent**
+  ([#63](https://github.com/czinda/hoike/issues/63)). On 0.3.2 a `tryLater`
+  or `internalError` that the node generates while forwarding is recorded as
+  `status="forwarded"`, so an upstream outage looks like successful
+  forwarding. `forwarded` now means the upstream's answer was relayed.
+- **The live-nonce interoperability claim is corrected**
+  ([#66](https://github.com/czinda/hoike/issues/66)). The matrix implied
+  live signing was verified with EC and RSA keys by five clients. Two answers
+  in it are signed on demand. [Client Interoperability](../compliance/interop.md#what-the-live-nonce-row-measures)
+  now says which, and the test run counts them.
 - **`hoike check` loads signing material the way the first pass does**
   ([#14](https://github.com/czinda/hoike/issues/14)). On a signer or combined
   node it loads each CA's signing key (file, PKCS#11 or demo), applies
@@ -85,12 +132,27 @@ One change removes a signal a supervisor may rely on:
 
 ### Changed
 
+- **A live `unknown` that cannot be signed is answered `internalError`**, not
+  `unauthorized`. The `HoikeInternalErrors` alert covers it.
+- **`hoike_requests_total{status}` on a forwarding node** is `tryLater` or
+  `internalError` when the node answered in the upstream's place. A
+  dashboard that reads `forwarded` as "requests sent upstream" should read
+  `hoike_nonce_requests_total{outcome="forwarded"}`, which counts every
+  forward attempt.
+- `GET /api/admin/status` reports `configured_completeness` beside
+  `completeness` for each bundle. `completeness` is the value in force.
 - A signing pass runs `batch_interval` seconds after the previous one. With
   `urgent_revocation` on, 0.3.2 rounded that up to a multiple of the
   300-second urgent poll.
 
 ### Also on `main`
 
+- **Not described on this site yet**, from separate changes: a standby
+  signer with a written failover and optional chained generations, a CRL
+  source read from a URL, the `server.multi_certid` setting, and ML-DSA
+  verification by Bouncy Castle, Go and Python. The
+  [changelog](https://github.com/czinda/hoike/blob/main/CHANGELOG.md) is the
+  record until these pages catch up.
 - **TLS for the PostgreSQL and MariaDB issuance mirrors**, from a separate
   change. `sslmode=verify-full` and `ssl-mode=VERIFY_IDENTITY` connect over
   TLS and verify the server against the CA named by `mirror_tls_ca`. The
@@ -104,7 +166,7 @@ One change removes a signal a supervisor may rely on:
   fixed package as of 2026-12-18. Every other HIGH or CRITICAL finding still
   fails the scan.
 
-At the merge, 437 tests pass on default features and 492 with
+At the second merge, 504 tests pass on default features and 575 with
 `tls,metrics,pkcs11,dogtag-sync`, the PKCS#11 tests against SoftHSM2 and
 Kryoptic.
 

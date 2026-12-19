@@ -317,6 +317,40 @@ generation**; it never degrades to serving nothing.
 For an immediate pickup instead of waiting out the poll, call
 `POST /api/admin/bundles/reload` (minimum role Operator).
 
+**A serial the bundle does not hold.** What a node answers for a serial with
+no entry depends on the scope's completeness and on whether the request
+carries a nonce:
+
+| Scope | Request | Answer |
+|---|---|---|
+| No loaded scope for that issuer | any | unsigned `unauthorized` |
+| `partial` | any | unsigned `unauthorized` |
+| `authoritative-complete` | no nonce | unsigned `unauthorized` |
+| `authoritative-complete` | nonce, `nonce_policy = "live"` on a node with the key | signed `unknown`, nonce echoed |
+| `authoritative-complete` | nonce, `nonce_policy = "forward"` | forwarded to `forward_to` |
+
+> **In 0.3.2 and earlier "authoritative-complete" here is the configured
+> value alone.** A generation the signer downgraded to `partial` (the
+> `HoikeCompletenessDowngraded` alert), or one that has expired, still gets
+> a signed or forwarded `unknown`
+> ([#59](https://github.com/czinda/hoike/issues/59)). Until you run a build
+> with the fix, treat either condition as "this CA's `unknown` answers are
+> not reliable".
+>
+> **Fixed on `main`, not yet released.** There the scope counts as
+> `authoritative-complete` only when the configuration and the admitted
+> bundle both say so, on signer, combined and edge alike, across reloads and
+> restarts. A nonce request before the generation's `thisUpdate` or at or
+> after its `nextUpdate` is answered `tryLater`. A signed `unknown` never
+> outlives the generation's `nextUpdate`, and a live signature that fails is
+> answered `internalError`. `GET /api/admin/status` shows both values:
+> `completeness` in force and `configured_completeness`.
+>
+> Also fixed there: a CertID whose digest algorithm carries no parameter
+> finds the entry stored with a NULL parameter, and the reverse
+> ([#60](https://github.com/czinda/hoike/issues/60)). On 0.3.2 such a request
+> misses. See [Release Notes](../releases/release-notes.md#unreleased).
+
 **Every bundle has an identity.** Since 0.3.0 each produced bundle
 carries a UUIDv7 `bundle_id`, visible in `ahu inspect`, in the
 `signer_generation` / `bundle_install` audit events, in
@@ -941,6 +975,16 @@ Collected from the sections above, for the person reading this at 3 a.m.:
 - A revoked serial that the good-serial list repeats with different
   zero-padding produces a duplicate entry key that only fails at load, not at
   signing. Fixed on `main`, not yet released.
+- `issuer_name_hash` and `issuer_key_hash` under `[[ca]]` do nothing in
+  0.3.2 and earlier, and are refused on `main`, not yet released. Delete
+  them. Routing comes from the admitted manifest; restriction is
+  `[[storage.seal_authorizations]]`.
+- On 0.3.2 and earlier a CA configured `authoritative-complete` keeps
+  answering `unknown` to nonce requests from a downgraded or expired
+  generation. Fixed on `main`, not yet released (§5).
+- On a forwarding node, 0.3.2 and earlier count a `tryLater` or
+  `internalError` they generated themselves as `status="forwarded"`. Fixed
+  on `main`, not yet released.
 - `server.mode` is not validated in 0.3.2 and earlier: a typo of `signer` or
   `combined` runs as a node that never signs. Read the `Mode:` line of
   `hoike check`. Fixed on `main`, not yet released, where a mistyped mode

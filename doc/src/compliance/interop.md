@@ -59,7 +59,7 @@ variant of that client reported the expected status.
 | RSASSA-PSS, CA-signed | ✓ | ✓ | ✗ ⁴ | ✓ | ✗ ⁴ |
 | ECDSA, delegated | ✓ | ✓ | ✓ | ✓ | ✓ ¹ |
 | RSA, delegated | ✓ | ✓ | ✓ | ✓ | ✓ ¹ |
-| ECDSA, delegated, live nonce | ✓ | ✓ | ✓ | ✓ | ✓ ¹ |
+| ECDSA, delegated, live nonce ⁵ | ✓ | ✓ | ✓ | ✓ | ✓ ¹ |
 
 1. When the code iterates `responses`. The single-response properties raise
    on the two-entry answer.
@@ -69,6 +69,9 @@ variant of that client reported the expected status.
 3. Answered `unauthorized`: the client sends a SHA-1 CertID and cannot be
    told otherwise.
 4. The client library cannot verify the signature.
+5. A server configured for live signing. Only two of the answers behind
+   this row were signed on demand; see
+   [What the live-nonce row measures](#what-the-live-nonce-row-measures).
 
 "CA-signed" answers are signed by the CA key and served by a keyless edge;
 "delegated" answers are signed by a combined node with a responder
@@ -79,12 +82,43 @@ In the delegated rows the expected answer for the good certificate is
 `unauthorized`: those scenarios read a CRL, which lists revocations only, so
 the delegated chain is proven by the revoked certificate.
 
+## What the live-nonce row measures
+
+An earlier version of this page said delegated chains verified "with EC and
+RSA keys, on the pre-signed and the live-nonce paths". That overstated the
+live path ([czinda/hoike#66](https://github.com/czinda/hoike/issues/66)).
+
+A node with `nonce_policy = "live"` signs on demand only when a request
+carries a nonce and names a certificate its bundle holds. In the live
+scenario that is two requests out of 36:
+
+| Requests | Count | How they were answered |
+|---|---|---|
+| Revoked certificate, client sends a nonce (OpenSSL and Java) | 2 | **Signed on demand**, nonce echoed, verified by the client |
+| Revoked certificate, no nonce | 10 | The pre-signed answer, as in the "ECDSA, delegated" row |
+| Good or absent certificate | 24 | Unsigned `unauthorized`: the CRL-fed bundle holds neither |
+
+So the live evidence is this: OpenSSL 3.0 and Java 21 each verified a
+`revoked` response that hoike signed on demand with an ECDSA P-256 key under
+a delegated responder certificate, over HTTP POST. On `main` the test run
+counts the on-demand signatures and fails unless there is one per
+nonce-sending client.
+
+Not measured against a running server: live signing with RSA or any key
+other than ECDSA P-256, live signing with the CA key, a live `good` or a
+live `unknown` answer, and a nonce from NSS, Go or Python.
+`nonce_policy = "forward"` is not in the matrix. Separately, hoike's own
+tests sign live responses with every supported algorithm and have OpenSSL
+verify the signature from a file; that shows the bytes are valid, not how a
+client behaves.
+
 ## Findings
 
 1. **Delegated responder certificates verify everywhere tested.** OpenSSL,
-   NSS, Go, Java and Python accept a response signed by a responder
-   certificate carrying `id-kp-OCSPSigning` and `id-pkix-ocsp-nocheck`, with
-   EC and RSA keys, on the pre-signed and the live-nonce paths.
+   NSS, Go, Java and Python accept a pre-signed response signed by a
+   responder certificate carrying `id-kp-OCSPSigning` and
+   `id-pkix-ocsp-nocheck`, with an EC key and with an RSA key. On the live
+   path, OpenSSL and Java accept one signed on demand with the EC key.
 2. **`certid_compat = "sha256"` cuts off most clients**, as above.
 3. **The `dual` default trips one Python API**, as above. OpenSSL, NSS, Go
    and Java pick the matching `SingleResponse`.
@@ -110,6 +144,8 @@ None of the following is tested, so none is qualified:
 - Clock skew and answers close to expiry, batched bundles, and a caching
   proxy in the path.
 - A `good` answer under a delegated responder certificate.
+- Most of the live-signing path; see
+  [What the live-nonce row measures](#what-the-live-nonce-row-measures).
 
 Tracked in [czinda/hoike#28](https://github.com/czinda/hoike/issues/28).
 

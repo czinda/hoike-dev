@@ -103,7 +103,7 @@ The systemd units, the RPM template and the compose example all use `/var/lib/ho
 - `key_rotation.check_interval_hours` is parsed and ignored; the certificate is checked every `batch_interval`.
 - A revoked serial repeated in `hoike sign --good-serials` with different zero-padding produces a bundle that is rejected at load. Run `hoike check` on a bundle before it leaves the signer.
 
-Both are fixed on `main`, not yet released, along with an unvalidated `server.mode` and a `hoike check` that did not load file signing keys. The next release therefore refuses three things 0.3.2 accepts: a mistyped or capitalised `server.mode`, a line in `--good-serials` that is not a hexadecimal serial, and `check_interval_hours = 0`. Fix those in your configuration and scripts before the next upgrade. See [Release Notes](../releases/release-notes.md#unreleased).
+Both are fixed on `main`, not yet released, along with an unvalidated `server.mode` and a `hoike check` that did not load file signing keys. The next release therefore refuses four things 0.3.2 accepts: a mistyped or capitalised `server.mode`, a line in `--good-serials` that is not a hexadecimal serial, `check_interval_hours = 0`, and `issuer_name_hash` or `issuer_key_hash` under `[[ca]]` (see [Configuration changes](#configuration-changes)). Fix those in your configuration and scripts before the next upgrade. See [Release Notes](../releases/release-notes.md#unreleased).
 
 ## The issuance mirror
 
@@ -128,6 +128,7 @@ Every configuration table parses with `deny_unknown_fields`. Unknown keys — ty
 | `seal_key` + `seal_cert` pair required for production signing | Every signer/combined CA with `signing_key.type = "file"` or `"pkcs11"` must configure both keys. Exactly one of the two is an error, and so is reusing the OCSP signing key as the seal key. See [Signer Mode](signer.md). |
 | `forward_to` must be HTTPS | An `http://` target fails startup and `hoike check` unless `forward_insecure = true` is set explicitly (lab use only). |
 | CRL sources require `issuer_cert` | See [CRL sources](#crl-sources) below. |
+| `issuer_name_hash` / `issuer_key_hash` under `[[ca]]` are refused (**on `main`, not yet released**) | Delete both keys now; 0.3.2 and earlier ignore them, so removing them changes nothing. The next release fails to load a configuration that sets either. Routing comes from the admitted bundle's manifest; restriction is `[[storage.seal_authorizations]]`. |
 
 ## State changes
 
