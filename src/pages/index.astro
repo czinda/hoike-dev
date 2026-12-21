@@ -1,0 +1,362 @@
+---
+import { getEntry } from 'astro:content';
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { Code } from '@astrojs/starlight/components';
+import release from '../data/release.json';
+
+// The status table is read from the Delivery Status page, so the landing page
+// cannot disagree with it.
+const status = (await getEntry('docs', 'project/delivery-status'))?.body ?? '';
+const phases = status
+  .split('## The four phases')[1]
+  .split(/\n## /)[0]
+  .split('\n')
+  .filter((line) => /^\| \d/.test(line))
+  .map((line) => {
+    const [name, goal, state] = line.split('|').slice(1, 4).map((cell) => cell.trim());
+    const verdict = state.match(/\*\*(.+?)\*\*/)?.[1].replace(/\.$/, '') ?? state;
+    return { name: name.replace(/^\d+\s*—\s*/, ''), goal, verdict, done: /^Done/.test(verdict) };
+  });
+if (phases.length !== 4) throw new Error('Could not read the four phases from delivery-status.md');
+
+const gnu = release.archives['x86_64-unknown-linux-gnu'];
+const container = `# linux/amd64, distroless, runs as uid 65532
+podman pull ${release.image.reference}
+
+# State is never created implicitly: initialize once
+podman run --rm \\
+  -v ./hoike.toml:/etc/hoike/hoike.toml:ro \\
+  -v ./state:/var/lib/hoike/state \\
+  ${release.image.reference} init-state \\
+  --config /etc/hoike/hoike.toml
+
+podman run -d -p 2560:2560 \\
+  -v ./hoike.toml:/etc/hoike/hoike.toml:ro \\
+  -v ./bundles:/var/lib/hoike/bundles:ro \\
+  -v ./state:/var/lib/hoike/state \\
+  ${release.image.reference}`;
+const archive = `V=${release.tag}; T=x86_64-unknown-linux-gnu
+B=https://github.com/czinda/hoike/releases
+
+curl -fLO $B/download/$V/hoike-$V-$T.tar.gz
+curl -fLO $B/download/$V/hoike-$V-$T.tar.gz.sha256
+sha256sum -c hoike-$V-$T.tar.gz.sha256
+tar -xzf hoike-$V-$T.tar.gz
+
+./hoike --version    # hoike ${release.version}
+# gnu archives need glibc ${release.glibc_floor}+; musl is static`;
+
+const doors = [
+  {
+    who: 'PKI architect',
+    what: 'Decide whether the design fits your PKI.',
+    links: [
+      ['What hoike is', '/evaluate/what-is-hoike/'],
+      ['Architecture', '/evaluate/architecture/'],
+      ['RFC support', '/evaluate/rfc-support/'],
+      ['Post-quantum readiness', '/evaluate/post-quantum/'],
+    ],
+  },
+  {
+    who: 'Operator',
+    what: 'Install it, run it, and recover it.',
+    links: [
+      ['Install', '/deploy/install/'],
+      ['Packaging', '/deploy/packaging/'],
+      ['Runbook', '/operate/runbook/'],
+      ['Monitoring and alerts', '/operate/monitoring/'],
+    ],
+  },
+  {
+    who: 'Security or compliance reviewer',
+    what: 'See what is claimed and what is not.',
+    links: [
+      ['What is and is not built', '/project/delivery-status/'],
+      ['FIPS 140-3 status', '/evaluate/fips/'],
+      ['Hardening guide', '/deploy/hardening/'],
+      ['October 2026 audit', '/evaluate/security-audit-2026-10/'],
+    ],
+  },
+  {
+    who: 'Developer',
+    what: 'Read the format, the API and the tests.',
+    links: [
+      ['ahu bundle format', '/evaluate/ahu-format/'],
+      ['Rust API', '/reference/rust-api/'],
+      ['Testing', '/project/testing/'],
+      ['Contributing', '/project/contributing/'],
+    ],
+  },
+];
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'hoike — pre-signed OCSP for private PKI',
+    description:
+      'hoike signs OCSP responses ahead of time and serves them from edge nodes that hold no keys. Multi-CA, air-gap ready, with RSA, ECDSA and post-quantum ML-DSA signing.',
+    template: 'splash',
+    pagefind: false,
+  }}
+>
+  <div class="home not-content">
+    <section class="hero">
+      <p class="eyebrow">OCSP responder for private PKI</p>
+      <h1>The machine that signs certificate status never serves&nbsp;it.</h1>
+      <p class="lede">
+        hoike signs OCSP responses ahead of time, seals them into a bundle, and serves them from edge
+        nodes that hold no keys. A compromised edge cannot forge a <code>good</code> answer, and the
+        edges keep answering while the signer is offline.
+      </p>
+      <p class="actions">
+        <a class="button primary" href="/deploy/install/">Get started</a>
+        <a class="button" href="/project/delivery-status/">What is and is not built</a>
+      </p>
+      <p class="release">
+        Current release <a href="/project/release-notes/"><strong>{release.version}</strong></a>
+        <span aria-hidden="true">·</span> {release.manual.released}
+        <span aria-hidden="true">·</span> <a href="/project/release-artifacts/">archives and container image</a>
+        <span aria-hidden="true">·</span> <a href="https://github.com/czinda/hoike">source</a>
+      </p>
+    </section>
+
+    <section aria-labelledby="how">
+      <h2 id="how">How it works</h2>
+      <ol class="flow">
+        <li class="node">
+          <strong>Revocation source</strong>
+          <span>A CRL, or a 389 Directory Server behind Dogtag</span>
+        </li>
+        <li class="node keyed">
+          <em>Holds the keys</em>
+          <strong>Signer</strong>
+          <span>Signs a response for every certificate, on a schedule, with a file key or an HSM</span>
+        </li>
+        <li class="node">
+          <strong><code>ahu</code> bundle</strong>
+          <span>One sealed file. Moves by shared volume, copy job or removable media</span>
+        </li>
+        <li class="node keyless">
+          <em>Holds no keys</em>
+          <strong>Edge nodes</strong>
+          <span>Check the seal, refuse older generations, serve the stored bytes</span>
+        </li>
+        <li class="node">
+          <strong>Relying parties</strong>
+          <span>Any RFC 6960 client</span>
+        </li>
+      </ol>
+      <p class="note">
+        With the default settings the edges have a{' '}
+        <a href="/operate/runbook/outage-budget/">signer outage budget</a> of 23 hours. An air-gapped
+        enclave runs the same edge code and takes its bundles from removable media.{' '}
+        <a href="/evaluate/architecture/">Architecture in detail</a>
+      </p>
+    </section>
+
+    <section aria-labelledby="why">
+      <h2 id="why">Why it is built this way</h2>
+      <div class="pillars">
+        <article>
+          <h3>Keyless edges</h3>
+          <p>
+            The exposed tier holds no signing key and has no path to the HSM. The worst an edge
+            compromise can do is deny service or replay a response that is still inside its validity
+            window.
+          </p>
+          <a href="/deploy/edge/">Edge mode</a>
+        </article>
+        <article>
+          <h3>Many CAs, and air gaps</h3>
+          <p>
+            One responder serves many CAs, including re-keyed and cross-signed ones. Bundles are
+            ordinary files, so the same release serves a connected fleet and a disconnected enclave.
+          </p>
+          <a href="/deploy/air-gap/">Air-gap deployments</a>
+        </article>
+        <article>
+          <h3>Crypto agility</h3>
+          <p>
+            ECDSA, RSA and ML-DSA signing on file keys or PKCS#11 tokens, with a policy that restricts
+            what a deployment may use. One bundle can carry a classical and a post-quantum response
+            side by side.
+          </p>
+          <a href="/deploy/crypto-policy/">Algorithms and policy</a>
+        </article>
+      </div>
+      <p class="note"><a href="/evaluate/features/">All features, in one list</a></p>
+    </section>
+
+    <section aria-labelledby="status">
+      <h2 id="status">What is and is not built</h2>
+      <p class="sub">
+        On this site “implemented” means the code exists and its tests pass. It never means qualified
+        in production, and it is not a certification claim.
+      </p>
+      <table class="phases">
+        <thead>
+          <tr><th scope="col">Phase</th><th scope="col">Goal</th><th scope="col">Status</th></tr>
+        </thead>
+        <tbody>
+          {phases.map((phase) => (
+            <tr>
+              <th scope="row">{phase.name}</th>
+              <td>{phase.goal}</td>
+              <td><span class:list={['verdict', { done: phase.done }]}>{phase.verdict}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p class="note"><a href="/project/delivery-status/">Every open item, with its tracking issue</a></p>
+    </section>
+
+    <section aria-labelledby="start">
+      <h2 id="start">Run {release.version}</h2>
+      <div class="start">
+        <Code code={container} lang="bash" title="Container" />
+        <Code code={archive} lang="bash" title={`Release archive (${gnu.size_mb} MB)`} />
+      </div>
+      <p class="note">
+        Then{' '}<a href="/deploy/first-bundle/">sign your first bundle</a> and{' '}
+        <a href="/deploy/first-responder/">start the responder</a>. Which archive runs on which host:{' '}
+        <a href="/project/release-artifacts/">release artifacts</a>.
+      </p>
+    </section>
+
+    <section aria-labelledby="doors">
+      <h2 id="doors">Start from your role</h2>
+      <div class="doors">
+        {doors.map((door) => (
+          <article>
+            <h3>{door.who}</h3>
+            <p>{door.what}</p>
+            <ul>
+              {door.links.map(([label, href]) => (
+                <li><a href={href}>{label}</a></li>
+              ))}
+            </ul>
+          </article>
+        ))}
+      </div>
+    </section>
+
+    <footer>
+      <p>
+        <strong>hoike</strong> (Hawaiian): to show, to exhibit, to testify. An OCSP responder testifies
+        to the status of someone else's certificate.
+      </p>
+      <p>
+        The <code>ahu</code> crate is Apache-2.0 OR MIT; the server crates are GPL-3.0-or-later.{' '}
+        <a href="https://github.com/czinda/hoike/issues">Issue tracker</a>
+      </p>
+    </footer>
+  </div>
+</StarlightPage>
+
+<style>
+  .home { --gap: clamp(3rem, 7vw, 5rem); max-width: 62rem; margin-inline: auto; }
+  .home section { margin-top: var(--gap); }
+  .home h1 {
+    font-size: clamp(2rem, 5.2vw, 3.4rem);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    color: var(--sl-color-white);
+    max-width: 18ch;
+  }
+  .home h2 { font-size: var(--sl-text-2xl); color: var(--sl-color-white); margin-bottom: 1.25rem; }
+  .home h3 { font-size: var(--sl-text-lg); color: var(--sl-color-white); }
+  .home a { color: var(--sl-color-text-accent); }
+  .home code { font-family: var(--sl-font-mono); font-size: 0.9em; }
+  .hero { margin-top: clamp(1rem, 4vw, 3rem) !important; }
+  .eyebrow {
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-text-accent);
+    margin-bottom: 1rem;
+  }
+  .lede { font-size: var(--sl-text-xl); line-height: 1.5; max-width: 40rem; margin-top: 1.5rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
+  .button {
+    display: inline-block;
+    padding: 0.7rem 1.2rem;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.5rem;
+    font-weight: 600;
+    text-decoration: none;
+    color: var(--sl-color-white) !important;
+  }
+  .button:hover { border-color: var(--sl-color-text-accent); }
+  .button.primary { background: var(--sl-color-text-accent); border-color: transparent; color: var(--sl-color-black) !important; }
+  .release { margin-top: 1.75rem; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); display: flex; flex-wrap: wrap; gap: 0.25rem 0.6rem; }
+  .sub { max-width: 44rem; margin-bottom: 1.25rem; }
+  .note { margin-top: 1.25rem; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); max-width: 46rem; }
+
+  .flow { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 1.75rem; }
+  .node {
+    position: relative;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.6rem;
+    background: var(--sl-color-gray-6);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .node strong { color: var(--sl-color-white); }
+  .node span { font-size: var(--sl-text-sm); line-height: 1.45; }
+  .node em {
+    font-style: normal;
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-2xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .node.keyed { border-color: var(--sl-color-orange); }
+  .node.keyed em { color: var(--sl-color-orange-high); }
+  .node.keyless { border-color: var(--sl-color-text-accent); }
+  .node.keyless em { color: var(--sl-color-text-accent); }
+  .node:not(:last-child)::after {
+    content: '→';
+    position: absolute;
+    right: -1.4rem;
+    top: 50%;
+    translate: 0 -50%;
+    color: var(--sl-color-gray-3);
+  }
+  @media (max-width: 56rem) {
+    .flow { grid-template-columns: 1fr; gap: 1.6rem; }
+    .node:not(:last-child)::after { content: '↓'; right: 50%; top: auto; bottom: -1.5rem; translate: 50% 0; }
+  }
+
+  .pillars, .doors { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); }
+  .pillars article, .doors article {
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.6rem;
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .pillars p, .doors p { font-size: var(--sl-text-sm); line-height: 1.55; }
+  .pillars a { margin-top: auto; font-size: var(--sl-text-sm); }
+  .doors ul { list-style: none; padding: 0; display: grid; gap: 0.3rem; font-size: var(--sl-text-sm); }
+
+  .phases { width: 100%; border-collapse: collapse; font-size: var(--sl-text-sm); }
+  .phases th, .phases td { text-align: left; vertical-align: top; padding: 0.7rem 0.9rem 0.7rem 0; border-bottom: 1px solid var(--sl-color-gray-5); }
+  .phases thead th { color: var(--sl-color-gray-3); font-weight: 500; }
+  .phases tbody th { color: var(--sl-color-white); white-space: nowrap; }
+  .verdict { white-space: nowrap; color: var(--sl-color-orange-high); }
+  .verdict.done { color: var(--sl-color-text-accent); }
+  .verdict::before { content: '○ '; }
+  .verdict.done::before { content: '● '; }
+  @media (max-width: 40rem) {
+    .phases thead { display: none; }
+    .phases tr { display: grid; padding: 0.7rem 0; border-bottom: 1px solid var(--sl-color-gray-5); }
+    .phases th, .phases td { border: 0; padding: 0.1rem 0; white-space: normal; }
+  }
+
+  .start { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); align-items: start; }
+
+  :global(.content-panel:has(> .sl-container > h1#_top)) { display: none; }
+  .home footer { margin-top: var(--gap); padding-top: 1.5rem; border-top: 1px solid var(--sl-color-gray-5); font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); display: grid; gap: 0.5rem; }
+</style>

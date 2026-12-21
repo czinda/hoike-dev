@@ -6,9 +6,18 @@
   "scripts": {
     "build": "bash scripts/build-ci.sh",
     "check": "node scripts/check-site.mjs",
-    "dev": "wrangler dev",
+    "dev": "astro dev",
+    "preview": "wrangler dev",
+    "release-facts": "node scripts/release-facts.mjs",
     "deploy": "npm run build && wrangler deploy",
     "smoke": "node scripts/smoke.mjs"
   },
-  "devDependencies": { "wrangler": "4.145.0" }
+  "devDependencies": {
+    "@astrojs/markdown-remark": "7.4.0",
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.2",
+    "sharp": "0.35.6",
+    "starlight-versions": "0.10.2",
+    "wrangler": "4.145.0"
+  }
 }

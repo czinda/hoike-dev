@@ -1,0 +1,28 @@
+---
+// Site title plus the five top-level sections, so every page (landing page
+// included) has the same way in to the docs.
+import Default from '@astrojs/starlight/components/SiteTitle.astro';
+
+const sections = [
+  ['Evaluate', '/evaluate/what-is-hoike/', '/evaluate/'],
+  ['Deploy', '/deploy/install/', '/deploy/'],
+  ['Operate', '/operate/runbook/', '/operate/'],
+  ['Reference', '/reference/configuration/', '/reference/'],
+  ['Project', '/project/release-notes/', '/project/'],
+];
+const path = Astro.url.pathname;
+---
+
+<Default><slot /></Default>
+<nav class="sections" aria-label="Sections">
+  {sections.map(([label, href, prefix]) => (
+    <a href={href} aria-current={path.startsWith(prefix) ? 'true' : undefined}>{label}</a>
+  ))}
+</nav>
+
+<style>
+  .sections { display: none; gap: 1.25rem; margin-inline-start: 2rem; font-size: var(--sl-text-sm); }
+  .sections a { color: var(--sl-color-gray-2); text-decoration: none; white-space: nowrap; }
+  .sections a:hover, .sections a[aria-current] { color: var(--sl-color-text-accent); }
+  @media (min-width: 64rem) { .sections { display: flex; align-items: center; } }
+</style>

@@ -1,0 +1,178 @@
+{
+ "pages": {
+  "introduction.md": "evaluate/what-is-hoike",
+  "architecture/overview.md": "evaluate/architecture",
+  "architecture/request-path.md": "evaluate/request-path",
+  "architecture/response-production.md": "evaluate/response-production",
+  "architecture/issuance-mirror.md": "evaluate/issuance-mirror",
+  "architecture/ahu-format.md": "evaluate/ahu-format",
+  "architecture/dual-algorithm.md": "evaluate/dual-algorithm",
+  "compliance/rfc-support.md": "evaluate/rfc-support",
+  "compliance/interop.md": "evaluate/client-interop",
+  "compliance/pqc.md": "evaluate/post-quantum",
+  "compliance/cms-seals.md": "evaluate/cms-seals",
+  "compliance/fips.md": "evaluate/fips",
+  "compliance/niap.md": "evaluate/niap",
+  "compliance/stig.md": "evaluate/stig",
+  "security/audit-2026-10.md": "evaluate/security-audit-2026-10",
+  "quickstart/install.md": "deploy/install",
+  "quickstart/first-bundle.md": "deploy/first-bundle",
+  "quickstart/first-responder.md": "deploy/first-responder",
+  "operator/signer.md": "deploy/signer",
+  "operator/edge.md": "deploy/edge",
+  "operator/combined.md": "deploy/combined",
+  "operator/deployment.md": "deploy/packaging",
+  "operator/air-gap.md": "deploy/air-gap",
+  "operator/multi-ca.md": "deploy/multi-ca",
+  "operator/revocation-sources.md": "deploy/revocation-sources",
+  "operator/nonce-policies.md": "deploy/nonce-policies",
+  "operator/gossip.md": "deploy/gossip",
+  "operator/tls.md": "deploy/tls",
+  "operator/seal-trust.md": "deploy/seal-trust",
+  "operator/crypto-policy.md": "deploy/crypto-policy",
+  "operator/webui.md": "deploy/web-ui",
+  "security/hardening.md": "deploy/hardening",
+  "security/admin-api.md": "deploy/admin-api",
+  "operator/monitoring.md": "operate/monitoring",
+  "operator/key-rotation.md": "operate/key-rotation",
+  "operator/anti-rollback.md": "operate/anti-rollback",
+  "operator/upgrading.md": "operate/upgrading",
+  "security/audit-logging.md": "operate/audit-logging",
+  "operator/configuration.md": "reference/configuration",
+  "reference/hoike-cli.md": "reference/hoike-cli",
+  "reference/ahu-cli.md": "reference/ahu-cli",
+  "reference/rust-api.md": "reference/rust-api",
+  "releases/delivery-status.md": "project/delivery-status",
+  "releases/release-notes.md": "project/release-notes",
+  "releases/artifacts.md": "project/release-artifacts",
+  "developer/setup.md": "project/development-setup",
+  "developer/testing.md": "project/testing",
+  "developer/contributing.md": "project/contributing"
+ },
+ "runbook_anchors": {
+  "1-the-one-number-the-signer-outage-budget": [
+   "operate/runbook/outage-budget",
+   ""
+  ],
+  "2-topologies": [
+   "operate/runbook/topologies",
+   "topologies"
+  ],
+  "3-what-lives-where": [
+   "operate/runbook/topologies",
+   "what-lives-where"
+  ],
+  "bundle-directory": [
+   "operate/runbook/topologies",
+   "bundle-directory"
+  ],
+  "state-directory": [
+   "operate/runbook/topologies",
+   "state-directory"
+  ],
+  "configuration": [
+   "operate/runbook/topologies",
+   "configuration"
+  ],
+  "4-bringing-a-ca-online": [
+   "operate/runbook/bringing-a-ca-online",
+   ""
+  ],
+  "two-things-that-surprise-operators-on-day-one": [
+   "operate/runbook/bringing-a-ca-online",
+   "two-things-that-surprise-operators-on-day-one"
+  ],
+  "5-steady-state": [
+   "operate/runbook/steady-state",
+   "steady-state"
+  ],
+  "6-monitoring": [
+   "operate/runbook/steady-state",
+   "monitoring"
+  ],
+  "7-failure-triage-by-load-failure-reason": [
+   "operate/runbook/failure-triage",
+   "failure-triage-by-load-failure-reason"
+  ],
+  "reasonrollback": [
+   "operate/runbook/failure-triage",
+   "reasonrollback"
+  ],
+  "reasonfork": [
+   "operate/runbook/failure-triage",
+   "reasonfork"
+  ],
+  "reasonbundle": [
+   "operate/runbook/failure-triage",
+   "reasonbundle"
+  ],
+  "reasonstate": [
+   "operate/runbook/failure-triage",
+   "reasonstate"
+  ],
+  "reasonio": [
+   "operate/runbook/failure-triage",
+   "reasonio"
+  ],
+  "reasonother": [
+   "operate/runbook/failure-triage",
+   "reasonother"
+  ],
+  "8-backup-and-restore": [
+   "operate/runbook/backup-and-restore",
+   ""
+  ],
+  "what-to-back-up": [
+   "operate/runbook/backup-and-restore",
+   "what-to-back-up"
+  ],
+  "how-to-take-it": [
+   "operate/runbook/backup-and-restore",
+   "how-to-take-it"
+  ],
+  "how-to-restore": [
+   "operate/runbook/backup-and-restore",
+   "how-to-restore"
+  ],
+  "9-upgrade": [
+   "operate/runbook/upgrade",
+   ""
+  ],
+  "the-two-migrations-that-are-not-automatic": [
+   "operate/runbook/upgrade",
+   "the-two-migrations-that-are-not-automatic"
+  ],
+  "10-rollback-of-a-bad-generation": [
+   "operate/runbook/failure-triage",
+   "rollback-of-a-bad-generation"
+  ],
+  "11-key-and-certificate-rotation": [
+   "operate/runbook/rotation",
+   ""
+  ],
+  "changing-the-seal-key-or-algorithm": [
+   "operate/runbook/rotation",
+   "changing-the-seal-key-or-algorithm"
+  ],
+  "signature-algorithm-and-cryptographic-policy-031": [
+   "operate/runbook/rotation",
+   "signature-algorithm-and-cryptographic-policy-031"
+  ],
+  "12-capacity": [
+   "operate/runbook/capacity",
+   ""
+  ],
+  "13-air-gapped-enclave-operation": [
+   "operate/runbook/air-gap",
+   ""
+  ],
+  "14-operational-sharp-edges": [
+   "operate/runbook/sharp-edges",
+   ""
+  ],
+  "15-not-covered-here": [
+   "operate/runbook",
+   "not-covered-here"
+  ]
+ }
+}

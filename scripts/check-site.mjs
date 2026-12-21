@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const required = ['index.html', 'favicon.svg', 'doc/index.html', 'doc/quickstart/install.html',
-  'doc/operator/configuration.html', 'doc/operator/operations.html', 'doc/operator/deployment.html',
-  'doc/operator/monitoring.html', 'doc/releases/release-notes.html', 'doc/releases/artifacts.html',
-  'doc/releases/delivery-status.html', 'doc/compliance/rfc-support.html', 'api/index.html',
-  'api/ahu/index.html', 'api/hoike_core/index.html', 'api/hoike_server/index.html',
+const required = ['index.html', '404.html', 'favicon.svg', 'sitemap-index.xml', 'pagefind/pagefind.js',
+  'evaluate/what-is-hoike/index.html', 'evaluate/features/index.html', 'deploy/install/index.html',
+  'operate/runbook/index.html', 'operate/runbook/outage-budget/index.html', 'operate/monitoring/index.html',
+  'reference/configuration/index.html', 'reference/cli-help/index.html', 'project/release-notes/index.html',
+  'project/release-artifacts/index.html', 'project/delivery-status/index.html', 'evaluate/rfc-support/index.html',
+  'doc/index.html', 'doc/operator/operations.html', 'doc/quickstart/install.html',
+  'api/index.html', 'api/ahu/index.html', 'api/hoike_core/index.html', 'api/hoike_server/index.html',
   'api/hoike_sign/index.html', 'api/hoike_gossip/index.html', 'api/hoike/index.html'];
 for (const path of required) assert.ok(statSync(join('deploy', path)).size > 0, `Missing output: ${path}`);
 assert.ok(readFileSync('deploy/api/index.html', 'utf8').includes('Rust API reference'), 'API root must be a real index');
