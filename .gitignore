@@ -8,9 +8,9 @@ node_modules/
 # Generated cargo doc output -- rebuild with:
 #   cd ../hoike && cargo doc --workspace --no-deps
 #   cp -r target/doc ../hoike-dev/api
-api/
+/api/
 
 # Site build output
-deploy/
+/deploy/
 .astro/
 .build/

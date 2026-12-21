@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -16,6 +17,9 @@ assert.ok(readFileSync('deploy/api/ahu/index.html', 'utf8').includes('BundleBuil
 const info = JSON.parse(readFileSync('deploy/build-info.json', 'utf8'));
 assert.match(info.site_commit, /^[0-9a-f]{40}$/);
 assert.match(info.api_commit, /^[0-9a-f]{40}$/);
+// A source file hidden by .gitignore builds here and is missing in the deployed build.
+const ignored = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', 'src', 'public', 'scripts'], { encoding: 'utf8' }).trim();
+assert.equal(ignored, '', `Source files are git-ignored and would not be deployed:\n${ignored}`);
 let count = 0;
 function inspect(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
