@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 const [base = 'https://hoike.dev', expectedCommit] = process.argv.slice(2);
+const release = JSON.parse(readFileSync(new URL('../src/data/release.json', import.meta.url), 'utf8'));
 const checks = [
-  ['/', 'OCSP responder'],
-  ['/doc/', 'hoike documentation'],
-  ['/doc/quickstart/install.html', 'Installation'],
-  ['/doc/operator/configuration.html', 'Configuration'],
-  ['/doc/operator/operations.html', 'Operations Runbook'],
-  ['/doc/releases/release-notes.html', '0.3.1'],
+  ['/', 'never serves'],
+  ['/evaluate/what-is-hoike/', 'signer'],
+  ['/deploy/install/', release.image.reference],
+  ['/reference/configuration/', 'Configuration'],
+  ['/operate/runbook/', 'Operations runbook'],
+  ['/project/release-notes/', release.version],
+  ['/doc/operator/operations.html', '/operate/runbook/'],
   ['/api/', 'Rust API reference'],
   ['/api/ahu/index.html', 'BundleBuilder'],
 ];

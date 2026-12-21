@@ -10,7 +10,7 @@ node_modules/
 #   cp -r target/doc ../hoike-dev/api
 api/
 
-# mdBook build output
-doc-build/
+# Site build output
 deploy/
+.astro/
 .build/

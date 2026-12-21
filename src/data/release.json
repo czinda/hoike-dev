@@ -1,0 +1,108 @@
+{
+  "version": "0.3.2",
+  "tag": "v0.3.2",
+  "minor": "0.3",
+  "commit": "93297063edf60c96ca2152c3747d803d2670a523",
+  "short_commit": "9329706",
+  "release_url": "https://github.com/czinda/hoike/releases/tag/v0.3.2",
+  "download_base": "https://github.com/czinda/hoike/releases/download/v0.3.2",
+  "glibc_floor": "2.38",
+  "archives": {
+    "x86_64-unknown-linux-gnu": {
+      "file": "hoike-v0.3.2-x86_64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/czinda/hoike/releases/download/v0.3.2/hoike-v0.3.2-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "391f57641ec6d63f50e0c63f695f8d746bb854e0330e78a05001643854fff866",
+      "size_bytes": 10522447,
+      "size_mb": "10.5",
+      "hoike_mb": "19.7",
+      "ahu_mb": "6.0",
+      "contents": [
+        "CHANGELOG.md",
+        "LICENSE",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "README.md",
+        "THIRD-PARTY-LICENSES.md",
+        "ahu",
+        "hoike"
+      ],
+      "version_checked": true
+    },
+    "aarch64-unknown-linux-gnu": {
+      "file": "hoike-v0.3.2-aarch64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/czinda/hoike/releases/download/v0.3.2/hoike-v0.3.2-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "2b01d831227e5382110dba4a1a149affed56fe5438c731732e663fa70019b31e",
+      "size_bytes": 9953215,
+      "size_mb": "10.0",
+      "hoike_mb": "16.8",
+      "ahu_mb": "4.6",
+      "contents": [
+        "CHANGELOG.md",
+        "LICENSE",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "README.md",
+        "THIRD-PARTY-LICENSES.md",
+        "ahu",
+        "hoike"
+      ]
+    },
+    "x86_64-unknown-linux-musl": {
+      "file": "hoike-v0.3.2-x86_64-unknown-linux-musl.tar.gz",
+      "url": "https://github.com/czinda/hoike/releases/download/v0.3.2/hoike-v0.3.2-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "c3458596c8d8785c190de62110e0e44e9914ee11d31e0c71161774417c5b48f7",
+      "size_bytes": 10713620,
+      "size_mb": "10.7",
+      "hoike_mb": "19.9",
+      "ahu_mb": "6.2",
+      "contents": [
+        "CHANGELOG.md",
+        "LICENSE",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "README.md",
+        "THIRD-PARTY-LICENSES.md",
+        "ahu",
+        "hoike"
+      ],
+      "version_checked": true
+    },
+    "aarch64-apple-darwin": {
+      "file": "hoike-v0.3.2-aarch64-apple-darwin.tar.gz",
+      "url": "https://github.com/czinda/hoike/releases/download/v0.3.2/hoike-v0.3.2-aarch64-apple-darwin.tar.gz",
+      "sha256": "9a8051dd9c2b93c945c2fe76eb0bdbefe4317092fb8f666ca0cef241338c3536",
+      "size_bytes": 9354832,
+      "size_mb": "9.4",
+      "hoike_mb": "15.5",
+      "ahu_mb": "4.4",
+      "contents": [
+        "CHANGELOG.md",
+        "LICENSE",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "README.md",
+        "THIRD-PARTY-LICENSES.md",
+        "ahu",
+        "hoike"
+      ]
+    }
+  },
+  "image": {
+    "repository": "ghcr.io/czinda/hoike",
+    "reference": "ghcr.io/czinda/hoike:0.3.2",
+    "digest": "sha256:60a316f9f352502786e71d4a6e2317ee2822caeaf3ca53ca7202e3b0d13359f7",
+    "tags": [
+      "0.3.2",
+      "0.3",
+      "latest",
+      "sha-9329706"
+    ],
+    "sha_tag": "sha-9329706"
+  },
+  "measured_at": "2026-12-21",
+  "manual": {
+    "released": "2026-12-17",
+    "tests_default": 407,
+    "tests_all_features": 462
+  }
+}

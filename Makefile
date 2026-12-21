@@ -2,7 +2,7 @@
 #
 # Targets:
 #   make build    - Build docs and assemble deploy/
-#   make serve    - Build and serve locally (mdBook only)
+#   make serve    - Serve the docs locally with live reload (no API reference)
 #   make deploy   - Build and deploy the production Worker
 #   make api      - Copy rustdoc from the hoike repo
 #   make clean    - Remove build artifacts
@@ -11,7 +11,6 @@ export PATH := $(HOME)/.cargo/bin:$(PATH)
 
 HOIKE_REPO   ?= ../hoike
 DEPLOY_DIR   := deploy
-DOC_BUILD    := doc-build
 API_TARGET_DIR ?= $(CURDIR)/.build/api-target
 
 .PHONY: build docs assemble serve deploy api clean
@@ -19,7 +18,7 @@ API_TARGET_DIR ?= $(CURDIR)/.build/api-target
 build: assemble
 
 docs:
-	cd doc && mdbook build
+	npx astro build
 
 api:
 	# Clear stale target/doc first: --no-deps skips *generating* dependency
@@ -39,19 +38,20 @@ api:
 	cp api-index.html api/index.html
 
 assemble: docs api
-	rm -rf $(DEPLOY_DIR)
-	mkdir -p $(DEPLOY_DIR)/doc $(DEPLOY_DIR)/api
-	cp index.html favicon.svg $(DEPLOY_DIR)/
-	cp -r $(DOC_BUILD)/* $(DEPLOY_DIR)/doc/
+	# astro build empties $(DEPLOY_DIR), so the API reference is copied in after it.
+	mkdir -p $(DEPLOY_DIR)/api
 	cp -r api/* $(DEPLOY_DIR)/api/
+	node scripts/legacy-redirects.mjs
 	node scripts/build-info.mjs "$(HOIKE_REPO)"
 	node scripts/check-site.mjs
+	node scripts/check-facts.mjs
+	node scripts/check-links.mjs
 
 serve:
-	cd doc && mdbook serve --open
+	npx astro dev
 
 deploy:
 	npm run deploy
 
 clean:
-	rm -rf $(DEPLOY_DIR) $(DOC_BUILD) api
+	rm -rf $(DEPLOY_DIR) api .astro
