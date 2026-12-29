@@ -47,7 +47,7 @@ A binary built with cargo's default features — no `tls`, `metrics`, `pkcs11`, 
 
 Exactly two files, and no secrets:
 
-- the `.ahu` bundle, every transfer;
+- the `.ahu` bundle, every transfer — or, after the first, a delta that carries only what changed (see [Carrying Only What Changed](#carrying-only-what-changed));
 - the seal signer certificate the edge pins it against, once (and again when the seal key rotates).
 
 No signing key, no seal key, no DSN and no network path leave the signing side.
@@ -116,6 +116,38 @@ A replayed older bundle is refused at the import step with a rollback error. Tha
 
    `hoike check` remains read-only throughout: it validates configuration and bundle trust without installing anything or changing state.
 
+## Carrying Only What Changed
+
+New in 0.4.0. After the first bundle, a later generation can cross the gap as a delta. A delta holds no key and is not trusted or served: the edge rebuilds the signer's bundle from it byte for byte and admits that bundle under its own seal.
+
+1. **Sign one pass at a time from the signer's configuration**, with `incremental_signing = true` on the CA and the same signing key from pass to pass:
+
+   ```bash
+   hoike sign --config /etc/hoike/signer.toml --ca enterprise-issuing-01 \
+     --delta-out /media/transfer/enterprise-issuing-01.delta.ahu
+   ```
+
+   The pass signs what changed and its share of renewals, keeps the rest, installs the generation as `hoike import` would, and writes the delta from the generation the node held before. The signer's configuration must pin its own seal certificate, since it admits what it signs. The first pass has nothing to build on and says so: carry `bundle_dir/<label>.ahu` that once. A key on a token takes its PIN from `pin_env`; the pass does not prompt.
+
+2. **Carry the delta.** `ahu delta OLD NEW -o FILE` makes the same file from two full bundles, on any host that has both, and needs no key.
+
+3. **Import it on the edge, with the server stopped:**
+
+   ```bash
+   hoike import --bundle /media/transfer/enterprise-issuing-01.delta.ahu \
+                 --ca enterprise-issuing-01 \
+                 --config /etc/hoike/hoike.toml
+   ```
+
+Things to know:
+
+- **A delta applies to exactly one generation.** If the edge holds another — it missed a transfer, or was restored — the import fails, says so, and changes nothing: carry the full bundle. Keep each full bundle on the signer side until the next has crossed.
+- **The delta is small only when the pass kept most responses.** A delta between two whole generations is larger than the bundle: the saving needs `incremental_signing`, and passes less than half a response's validity apart. A pass that reports `0 kept` signed the whole CA; carry the bundle.
+- **`incremental_signing` halves the outage tolerance.** A generation is promised at least half of `validity_secs`, not nearly all of it — plan transfer cadence around that ([Signer Mode](/deploy/signer/#incremental-signing)).
+- **An edge on 0.3.2 applies no delta.** Upgrade the edge first, or carry full bundles.
+
+The [runbook](/operate/runbook/air-gap/) works through sizing `validity_secs` and `batch_interval` for a signer run by hand. Upstream's enclave CI job carries a delta this way between processes on one host; nothing here has run at scale or across hosts.
+
 ## Verification with `ahu verify`
 
 Always verify bundles before importing. `ahu verify` requires an explicit mode:
@@ -155,6 +187,7 @@ The edge binary is exactly the same regardless of how bundles arrive:
 
 - Via a shared volume or scheduled copy into `bundle_dir`
 - Via `hoike import` from removable media
+- Via pull-on-announce, on a connected fleet that has switched it on
 
 There is no compile-time flag, no special air-gap mode in the binary, and no runtime code-path divergence. The only difference is configuration: `gossip.enabled = false`.
 
@@ -170,6 +203,8 @@ Since 0.3.0 the whole offline path is exercised on every pull request, on both C
 4. installs with `hoike import` and serves with no admin plane, no metrics listener, no source, no forwarding and no gossip.
 
 It then asserts: the installation was authenticated; `hoike check` reports the `None configured` posture above; **replaying an older generation is refused** by the anti-rollback store — the classic sneakernet failure; the responder answers `GOOD`, `REVOKED` and `unauthorized` correctly; `ahu verify` passes against the pin; and no private key material reached the enclave side. Releases cannot be published unless this job passes.
+
+Since 0.4.0 the same script also carries a later generation across as a delta, with a second signing host and a second edge: `hoike sign --config … --delta-out` on the signer side and `hoike import` of the delta on the enclave side.
 
 You can run the same script against your own build as an acceptance test.
 
@@ -199,7 +234,9 @@ If `state_db` is lost:
 
 ### Only Full, Uncompressed Bundles Are Served
 
-The serving profile admits **full, uncompressed bundles only**. Delta bundles, delta chains, tombstones, and compression are ahu format features that the serving path rejects at admission — an orphan delta never becomes durable state. hoike's own signer produces full bundles only (delta production is not implemented), so this matters only if another tool hands you deltas; materialize them into a full bundle first:
+The serving profile admits **full, uncompressed bundles only**. A delta is never served. One that names the bundle it produces — which is what hoike's signer, `hoike sign --config --delta-out` and `ahu delta` write since 0.4.0 — is turned back into that full bundle first, by `hoike import` or by the reload poll, and the full bundle is what admission sees. `ahu apply BASE DELTA -o OUT` rebuilds the same sealed bundle offline without a key and without installing it.
+
+Any other delta, delta chains, tombstones and compression are ahu format features that the serving path rejects at admission — an orphan delta never becomes durable state. In 0.3.2 and earlier hoike's signer produced full bundles only and no delta was applied by a node. To serve a delta that does not name its target, materialize it into a full bundle first:
 
 ```sh
 ahu apply base.ahu delta.ahu -o merged.ahu \
@@ -208,7 +245,7 @@ ahu apply base.ahu delta.ahu -o merged.ahu \
   --input-signer-pin /etc/hoike/trust/seal-signer-2026.crt
 ```
 
-`ahu apply` produces an **unsigned** intermediate by default (with its own derived bundle ID, not the base's); sealing it requires the seal key pair and authenticated inputs (see [Seal Trust Policy](/deploy/seal-trust/)). For air-gap transfers, the simplest posture remains transferring full bundles only — the size overhead buys operational simplicity.
+For such a delta `ahu apply` produces an **unsigned** intermediate by default (with its own derived bundle ID, not the base's); sealing it requires the seal key pair and authenticated inputs (see [Seal Trust Policy](/deploy/seal-trust/)). For air-gap transfers, the simplest posture remains transferring full bundles only — the size overhead buys operational simplicity.
 
 ### No Automatic Urgent Revocation
 
@@ -217,5 +254,7 @@ In connected deployments an urgent revocation triggers immediate off-cycle bundl
 1. The signer produces the off-cycle bundle as usual
 2. You must physically transfer it to the air-gapped network
 3. The edge cannot serve the updated revocation status until the import completes
+
+With `urgent_revocation = "delta"` on a running signer (0.4.0, off by default) the off-cycle pass also writes `<label>.delta.ahu`, which `hoike import` installs on an edge that holds the generation before it. That shortens the transfer, not the walk: the latency is still yours. A delta generation expires with the generation it was built on, so the next scheduled bundle must still cross.
 
 Plan your incident response procedures to account for the physical transfer latency.

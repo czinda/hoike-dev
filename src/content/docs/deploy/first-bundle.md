@@ -92,14 +92,18 @@ way to know that a serial it has never seen is a valid certificate.
 it. A signer running as a service gets positive issuance from a 389 DS
 source instead (see [Revocation Sources](/deploy/revocation-sources/)).
 
-> **Use the CA's own hex form.** If a serial is revoked on the CRL and
-> also appears in this file, revocation wins -- provided the two are
-> byte-identical. The same serial written with different zero-padding
-> (`0A` versus `000A`) is treated as a second entry for the same
-> certificate: `hoike sign` succeeds, and the bundle is then rejected at
-> load with `duplicate entry key`. `openssl x509 -noout -serial`, as
-> above, produces the right form. This is fixed on `main`, not yet
-> released: there the two spellings are one entry, signed as revoked.
+> **One serial is one entry, however it is written.** `0A`, `000A`,
+> `0x0a` and `00:0a` are the same serial in a CRL and in this file. A
+> serial that is revoked on the CRL and also appears here is signed once,
+> as revoked, and `hoike sign` prints how many there were. A line that is
+> not a serial stops `hoike sign` with the file and line number, and
+> nothing is written; blank lines and `#` comments are skipped, and a
+> serial longer than 20 octets is refused.
+>
+> In 0.3.2 and earlier the two spellings became two entries and the bundle
+> was rejected at load with `duplicate entry key`, and an unreadable line
+> was skipped with a warning. On those releases use the CA's own hex form,
+> which `openssl x509 -noout -serial` produces.
 
 ## 4. Sign an ahu bundle
 
@@ -138,14 +142,21 @@ key, seals the bundle with the seal key, and packages everything into
 |------|-------|---------|
 | `--ca` | `demo-ca` | Label for this CA scope in the bundle |
 | `--signing-key` | `ocsp.key` | PKCS#8 signing key file (or use `--demo-key` for testing) |
-| `--seal-key` | `seal.key` | PKCS#8 P-256 key for the CMS bundle seal; paired with `--seal-cert` (pass both or neither) |
+| `--seal-key` | `seal.key` | PKCS#8 key for the CMS bundle seal — ECDSA P-256, ML-DSA or RSA, detected from the file; paired with `--seal-cert` (pass both or neither) |
 | `--seal-cert` | `seal.crt` | PEM or DER seal certificate matching the seal key |
 | `--sig-alg` | `ecdsa-p256` | Signature algorithm (also: `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`) |
 | `--certid-compat` | `dual` | Produce both SHA-256 and SHA-1 CertID entries |
 | `--epoch` | `1` | Monotonic epoch number for anti-rollback |
 | `--issuer` | `ca.crt` | Issuer certificate (PEM or DER) for automatic CertID computation |
+| `--crl-url` | — | 0.4.0: fetch the CRL once from a URL, in place of `--crl` |
 | `--dual-alg` | `ml-dsa-87` | Produce a dual-algorithm bundle alongside `--sig-alg` |
 | `--pq-signing-key` | `pq.key` | PKCS#8 PQ signing key (required with `--dual-alg`) |
+
+This is the one-shot form of `hoike sign`: every input is a flag. Since
+0.4.0 there is a second form, `hoike sign --config PATH [--ca LABEL]
+[--delta-out FILE]`, which runs one signing pass from a signer's
+configuration and exits; its options cannot be combined with the ones above.
+See [Signer Mode](/deploy/signer/#one-pass-on-demand).
 
 ## 5. Inspect the bundle
 

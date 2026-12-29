@@ -20,16 +20,16 @@ rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh enterprise-ca /etc/hoike/
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `renew_before_days` | integer | `7` | Days before cert expiry to trigger the renewal warning and rotation command |
-| `check_interval_hours` | integer | `1` | **Not used in 0.3.2 and earlier.** The key is accepted by the parser and read by nothing; setting it changes no behaviour. Fixed on `main`. See below. |
+| `check_interval_hours` | integer | `1` | How often the certificate is checked between signing passes, for a CA with a `responder_cert`. `0` is a configuration error. Parsed and ignored in 0.3.2 and earlier. See below. |
 | `rotation_command` | string | — | Shell command to execute when renewal is needed |
 
 ## How it works
 
-The responder certificate is checked once before startup and again before every generation pass. There is no separate timer: the check cadence is `batch_interval` (default one hour), and the 7-day `renew_before_days` default applies even with no `[ca.key_rotation]` block.
+The responder certificate is checked once before startup and again before every generation pass, and the 7-day `renew_before_days` default applies even with no `[ca.key_rotation]` block.
 
-> **`check_interval_hours` is a dead setting in 0.3.2 and earlier.** An operator who sets `check_interval_hours = 1` against a `batch_interval` of 86400 gets a daily check and no warning that the setting did nothing. Plan around `batch_interval` on those releases.
->
-> **Fixed on `main`, not yet released.** There a CA with a `[ca.key_rotation]` block and a `responder_cert` is also checked every `check_interval_hours` between passes, and `rotation_command` runs when it is due. A check between passes renews the certificate and reloads the live signer; it does not produce a generation. `hoike check` prints the resulting cadence, and `check_interval_hours = 0` is refused. Without a `key_rotation` block there is no timer. See [Release Notes](/project/release-notes/#unreleased).
+A CA with a `[ca.key_rotation]` block and a `responder_cert` is also checked every `check_interval_hours` between passes, and `rotation_command` runs when it is due. A check between passes renews the certificate and reloads the live signer; it does not produce a generation. `hoike check` prints the resulting cadence, and `check_interval_hours = 0` is refused. Without a `key_rotation` block there is no timer and the cadence is `batch_interval` (default one hour). Key rotation writes a `key_rotation` audit event.
+
+> **0.3.2 and earlier parsed `check_interval_hours` and ignored it**, so the cadence was `batch_interval` whatever the setting said: `check_interval_hours = 1` against a `batch_interval` of 86400 gave a daily check. A configuration carried over from those releases with `check_interval_hours = 0` now fails to load. See [Release Notes](/project/release-notes/#040--2026-12-28).
 
 At each check, hoike:
 
@@ -77,6 +77,7 @@ hoike validates these properties and logs warnings when they are missing. Use `h
 ## Rotating in practice
 
 - **OCSP signing key.** Install the new key and responder certificate, then produce a generation. Responses already published stay valid until their `nextUpdate` — relying parties validate them against the responder certificate embedded in each response, not against the key you hold now. Keep the old certificate's validity overlapping the outage budget.
+- **With `incremental_signing`.** A new signing key, responder certificate or algorithm means the next pass signs a whole generation; nothing is kept across the change.
 - **Seal key.** Add the new seal certificate to every edge's `seal_signer_pins` **before** the signer starts using the new key, and confirm with `hoike check` on each edge. Remove the old pin only when no edge is serving a bundle sealed with it. The reverse order fails admission on every edge at once.
 
 The [Operations Runbook](/operate/runbook/rotation/) covers both procedures.

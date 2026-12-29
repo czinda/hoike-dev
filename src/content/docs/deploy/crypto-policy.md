@@ -248,21 +248,24 @@ Initial signer pass failed: CA 'internal-ca': sig_alg ecdsa-p256: cryptographic
 policy 'cnsa-2.0' forbids sha256 in ecdsa-with-sha256 signatures
 ```
 
-> **`hoike check` does not evaluate the policy for file keys.** It rejects an
-> unknown profile name, and for PKCS#11 keys the token probe applies the
-> policy. But a file-key configuration that violates its profile passes
-> `hoike check` with exit 0 and then fails when `hoike serve` runs its first
-> signing pass — the signer does not start. Measured with
-> `policy = "cnsa-2.0"` and an `rsa-pss-sha256` file key. On 0.3.2 and
-> earlier, start the signer once in staging after changing `[crypto]`.
+Both messages were captured on 0.3.1. Since 0.4.0 `hoike serve` checks the
+signing material before its first pass, so the same refusal begins
+`Signing material preflight failed for <label>:` in place of
+`Initial signer pass failed:`.
+
+> **`hoike check` evaluates the policy for every key.** On a signer or
+> combined node it loads each CA's signing material as the first pass does —
+> the key (file, PKCS#11 or demo), the policy against `sig_alg` and
+> `certid_compat`, the responder certificate, the seal pair and the
+> live-nonce signer — prints a `Signing Material` section, and exits 1 with
+> the message `hoike serve` would stop with. The check does not read the
+> revocation source.
 >
-> **Fixed on `main`, not yet released.** There `hoike check` loads each CA's signing
-> material as the first pass does — the key, the policy against `sig_alg`
-> and `certid_compat`, the responder certificate, the seal pair — and exits
-> 1 with the message the node would stop with. `hoike serve` runs the same
-> check before its first pass, so the message begins `Signing material
-> preflight failed for <label>:` in place of `Initial signer pass failed:`.
-> See [Release Notes](/project/release-notes/#unreleased).
+> In 0.3.2 and earlier a file signing key was not loaded by the check: a
+> file-key configuration that violated its profile passed `hoike check` with
+> exit 0 and then failed at the restart
+> ([#14](https://github.com/czinda/hoike/issues/14)). See
+> [Release Notes](/project/release-notes/#040--2026-12-28).
 
 SHA-1 *signatures* are never generated under any profile. SHA-1
 *CertIDs* are a separate switch; `cnsa-1.0` and `cnsa-2.0` turn them off, so
@@ -291,11 +294,10 @@ What the policy is **not**:
 
 Both are improvements, and both can turn a configuration that "worked" on
 0.3.0 — in the sense of producing bundles — into one that refuses to sign.
-On 0.3.2 and earlier `hoike check` will not tell you in advance: it does not
-load file signing keys, so a mismatched key passes the check and the node
-then exits at its first signing pass. Try the new build against a copy of the
-signer's configuration before upgrading the real one. On `main`, not yet
-released, `hoike check` loads the key and reports both failures.
+`hoike check` loads the key and reports both failures, so run the new
+binary's `hoike check` against the signer's configuration before upgrading
+it. On 0.3.2 and earlier the check did not load file signing keys: a
+mismatched key passed it and the node then exited at its first signing pass.
 
 ## Operating these settings
 
@@ -307,9 +309,9 @@ covers what changing them does to a running deployment. In short:
 - A policy the CA's key or algorithm violates makes a signer or combined node
   **exit at startup**, even with a valid bundle on disk. Change the key and
   algorithm first, tighten the policy last.
-- `hoike check` catches a violation for PKCS#11 keys (the token probe applies
-  the policy) and, on 0.3.2 and earlier, not for file keys. On `main`, not
-  yet released, it catches both.
+- `hoike check` catches a violation for file keys and for PKCS#11 keys (the
+  token probe applies the policy). On 0.3.2 and earlier it caught PKCS#11
+  keys only.
 - Turning off SHA-1 CertIDs requires `certid_compat = "sha256"`, after which
   a SHA-1 CertID request — the default of OpenSSL, NSS, Go and Java — is
   answered `unauthorized`
@@ -344,10 +346,21 @@ against the OpenSSL command line for the nine classical algorithms, and a
 SoftHSM2-backed test that covers ECDSA on three curves and both RSA paddings
 end to end and runs in CI.
 
-On `main` since the tag the suites pass at 403 and 458. They add ML-DSA
+At 0.3.2 the suites pass at 407 and 462. They add ML-DSA
 interoperability against OpenSSL 3.5, a Kryoptic-backed test that covers
 ML-DSA-44, -65 and -87 on a token, and ML-DSA and RSA bundle seals checked
 against OpenSSL's CMS implementation in both directions. All run in CI.
+
+At 0.4.0 the suites pass at 628 (default features) and 709 (with
+`tls,metrics,pkcs11,dogtag-sync`), none failed and none ignored. For the
+algorithms on this page they add ML-DSA checked against three more
+implementations: Bouncy Castle 1.87 issues an ML-DSA CA, a delegated
+responder certificate and a CRL; hoike authenticates the CRL and signs with
+the Bouncy Castle key file; and Bouncy Castle, the Go standard library and
+Python `cryptography` verify the batch and live nonce responses and refuse
+altered ones, at all three levels. Still untested there: NSS, GnuTLS, a
+Dogtag ML-DSA CA and clients over HTTP. No vendor HSM is exercised by these
+tests.
 
 > **ML-DSA key files from OpenSSL load from 0.3.2.** `openssl genpkey
 > -algorithm ML-DSA-65` writes the RFC 9881 `both` form; 0.3.0 and 0.3.1

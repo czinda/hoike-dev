@@ -39,16 +39,50 @@ graph LR
 | Client traffic | Never | Yes |
 | Network exposure | Minimal or air-gapped | Internet-facing |
 | Cryptographic work at request time | N/A | Zero |
-| Scaling model | Exactly one active signer per CA | Horizontal |
+| Scaling model | Exactly one active signer per CA; since 0.4.0 other signer hosts can stand by or share a lease | Horizontal |
 
-Getting a bundle from the signer to the edges is the operator's job:
-a shared read-only volume, a scheduled copy with an atomic rename, or
-removable media plus `hoike import`. Gossip announces that a new
-generation exists and shows which nodes are behind; it does **not**
-carry bundles, and automatic pull-on-announce is not built. There is no
-signer election either -- running two signers for one CA forks the
-epoch chain. See [Edge Mode](/deploy/edge/#bundle-acquisition) and
-[Delivery Status](/project/delivery-status/).
+By default, getting a bundle from the signer to the edges is the operator's
+job: a shared read-only volume, a scheduled copy with an atomic rename, or
+removable media plus `hoike import`. Gossip announces that a new generation
+exists and shows which nodes are behind. Since 0.4.0 it can also carry
+bundles: with pull-on-announce switched on (`server.publish_bundles` on the
+node that serves them, `[gossip.pull]` on the node that fetches), a node
+fetches an announced generation newer than its own and installs it with the
+admission `hoike import` performs. It is off by default, a node's first
+bundle still arrives by file or `hoike import`, and it is tested between
+processes on one host, not across a real network. See
+[Edge Mode](/deploy/edge/#bundle-acquisition) and
+[Gossip](/deploy/gossip/).
+
+### More than one signer host
+
+Only one signer may be producing for a CA at a time: two signers produce
+two timelines, and running them together forks the epoch chain. 0.3.2 and
+earlier leave that entirely to the operator. 0.4.0 adds two ways to run a
+second signer host, both off until configured:
+
+- **A standby signer** (`[signer] standby = true`) loads and checks all its
+  signing material, follows the bundles delivered to it, and signs nothing
+  until an Administrator activates it. There is no election: proving the
+  old signer is stopped is the operator's step. A signer that hears another
+  node's generation for a CA it signs records it and can be set to stop
+  signing.
+- **A signer lease** (`[signer.lease]`) lets several signer hosts all run as
+  active signers. One row per CA in a shared PostgreSQL or MariaDB database
+  decides which one signs. The database hands out every epoch and clears
+  every sealed bundle for publication, to the current holder only, so a
+  signer that was paused or partitioned past its lease discards the bundle
+  it signed instead of publishing it. Nothing changes on an edge, in the
+  bundle format or in gossip. An unplanned takeover takes up to `ttl_secs`
+  plus a renewal interval (80 s by default). **The lease database becomes a
+  signing dependency**: while it is unreachable no signer signs, and it must
+  not lose acknowledged writes.
+
+The lease is tested with two signer processes against PostgreSQL and
+MariaDB on one host; no clustered or managed database and no real partition
+has been run. See [Signer Mode](/deploy/signer/) and the runbook sections
+[Signer failover](/operate/runbook/steady-state/#signer-failover) and
+[Signer lease](/operate/runbook/steady-state/#signer-lease).
 
 ## Trust boundary
 
@@ -83,6 +117,14 @@ only component that touches private keys.
 hoike serve --config /etc/hoike/signer.toml    # mode = "signer"
 ```
 
+Since 0.4.0 a pass need not sign every response. With
+`incremental_signing` a scheduled pass keeps the responses that are still
+good and signs the rest; with `urgent_revocation = "delta"` an off-cycle
+pass signs only the newly revoked certificates and also writes a delta; and
+`sign_threads` signs a pass on several threads. Each still publishes a whole
+bundle, and all three are off or at one thread by default. See
+[Response Production](/evaluate/response-production/).
+
 The same production step is available one-shot, with no server and no
 network, which is how air-gapped deployments sign:
 
@@ -100,13 +142,20 @@ hoike sign \
   -o my-issuing-ca.ahu
 ```
 
+Since 0.4.0 `hoike sign --config PATH` runs one signing pass from a
+signer's configuration and exits: the pass a running signer runs, with its
+sources and epoch numbering, installed as `hoike import` would install it.
+
 ### Edge mode
 
 The edge serves HTTP OCSP responses from one or more loaded ahu bundles.
 It performs no cryptographic signing at request time -- responses are
 returned as stored bytes from the loaded bundle. It polls its
 `bundle_dir` and hot-reloads a newer generation after verifying the seal
-and the anti-rollback chain.
+and the anti-rollback chain. A node never serves a delta: given one, it
+rebuilds the signer's full bundle from the delta and the generation it
+holds, byte for byte or not at all, and admits that bundle as it would any
+other.
 
 ```sh
 hoike serve --config /etc/hoike/hoike.toml     # mode = "edge"
@@ -125,6 +174,12 @@ This mode is convenient for development and single-machine deployments but
 sacrifices the physical isolation that makes the signer/edge split
 valuable.
 
+Since 0.4.0 a combined node keeps serving when its first signing pass
+fails: it serves the generation it has and retries at the next
+`batch_interval`. In 0.3.2 and earlier it exited there. A supervisor that
+relied on the exit must watch `hoike_signer_generation_failures_total` or
+the `signer_generation_failed` audit event instead.
+
 ## Tier responsibilities
 
 Each tier manages distinct state:
@@ -132,7 +187,7 @@ Each tier manages distinct state:
 | Tier | Stateful components | Persistence |
 |------|---------------------|-------------|
 | **Source** (CA) | Certificate database, CRLs, revocation records | Authoritative -- hoike reads but does not modify |
-| **Signer** | Issuance mirror (directory-backed CAs), batch position, current epoch, HSM session, signing key | Durable -- epoch must advance monotonically |
+| **Signer** | Issuance mirror (directory-backed CAs), batch position, current epoch, HSM session, signing key; with a CRL source by `url`, the last accepted CRL; with `[signer.lease]`, one row per CA in the shared lease database | Durable -- epoch must advance monotonically |
 | **Edge** | Loaded working set (bundles in memory), anti-rollback state: epoch high-water marks and committed bundle snapshots per CA | The working set is reconstructible from the latest bundle. The anti-rollback state is **durable**: lose it and the node has no rollback protection, so it is initialized once with `hoike init-state` and backed up with its snapshots |
 
 ### State flow
@@ -145,7 +200,8 @@ graph TD
 ```
 
 State flows strictly downward. The edge never writes back to the signer,
-and the signer never writes back to the source CA.
+and the signer never writes back to the source CA. With pull-on-announce an
+edge fetches a bundle from a peer that publishes it; nothing flows upward.
 
 ## Workspace crate map
 
@@ -180,5 +236,7 @@ axum, or PKCS#11 -- it is a pure data-format library. Compression is
 metadata-only in the format today: nothing links a compression library,
 and admission rejects compressed bundles.
 
-All six crates are at **0.3.0**. `cargo deny` enforces the licence split
+Since 0.4.0 the workspace has a seventh member, `hoike-perf`
+(GPL-3.0-or-later), a performance harness that is in the source tree and in
+no release artifact. `cargo deny` enforces the licence split
 and bans a second TLS stack on every pull request.

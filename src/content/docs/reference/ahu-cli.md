@@ -5,7 +5,9 @@ description: "The ahu binary is a standalone tool for working with ahu bundle fi
 
 The `ahu` binary is a standalone tool for working with ahu bundle files.
 It does not require a running hoike server. All operations are read-only
-except `apply`.
+except `delta` (added in 0.4.0) and `apply`, which each write one output
+file. The exact `--help` text of each command is on
+[Command-line help](/reference/cli-help/).
 
 ## Global options
 
@@ -49,7 +51,10 @@ Reads the bundle's CBOR manifest and prints a human-readable summary:
   `next_update_max` as Unix seconds
 - **Integrity** -- the index and data digests the seal covers
 - **Continuity** -- delta chain length (and the base it applies to, for a
-  delta)
+  delta). Since 0.4.0 it also prints `prev_manifest_digest` for a generation
+  that names its predecessor (`signer.chain_generations`), and, for a delta
+  that names the bundle it produces, a `produces manifest:` line with that
+  bundle's manifest digest
 - **CA scopes** -- one per CertID hash algorithm, each with the issuer
   name/key hashes, **epoch**, ResponderID and **completeness**
   (`partial` or `authoritative-complete`)
@@ -295,10 +300,89 @@ ahu diff enterprise-epoch41.ahu enterprise-epoch42.ahu
 
 ---
 
+## ahu delta
+
+Build the delta that carries one generation to a holder of the one before
+it. Added in 0.4.0.
+
+```
+ahu delta <BASE> <TARGET> -o <OUT>
+```
+
+### Arguments
+
+| Argument | Description |
+|----------|-------------|
+| `<BASE>` | The generation the destination holds (a full bundle) |
+| `<TARGET>` | The generation to carry there (a full bundle, later epoch) |
+
+### Options
+
+| Flag | Required | Default | Description |
+|------|----------|---------|-------------|
+| `-o <OUT>` | Yes | -- | Output path for the delta. It must not be the base or the target file |
+
+### Description
+
+Builds a delta from any two generations of a CA, wherever both files are.
+It needs no key: the delta names the target's manifest and seal, and
+applying it gives back `TARGET` itself, under the seal `TARGET` already
+has. The delta's own seal is left empty because nothing relies on it.
+
+Before anything is written, the command applies the delta to the base and
+checks that the result is the target byte for byte. If it is not, it fails
+and says to transfer the full bundle instead.
+
+The output reports the delta's size next to the full bundle's, how many
+records were added, changed and removed, and the two manifest digests:
+
+```text
+Wrote delta: enterprise.delta.ahu (… bytes; the full bundle is … bytes)
+  Records: … added or changed, … removed, of … in the target
+  Applies to manifest …
+  Produces manifest   …
+```
+
+Things to know:
+
+- **The delta is small only if most responses are the same in both
+  bundles.** Two whole generations signed at different times share no
+  response, and their delta is larger than the bundle; the command prints a
+  note when the delta is no smaller. The saving needs
+  `incremental_signing`, or an urgent pass with
+  `urgent_revocation = "delta"`. See
+  [Configuration Reference](/reference/configuration/#delta-generations).
+- A delta applies only to the generation it was built from. A node that
+  holds anything else needs the full bundle.
+- A node never serves a delta. `hoike import --bundle <delta>` on a stopped
+  node, a `<label>.delta.ahu` file in the bundle directory, or `ahu apply`
+  rebuilds the full bundle, and that bundle is what admission checks.
+- `hoike sign --config <PATH> --delta-out <FILE>` signs a pass and writes
+  this delta in one step; see
+  [hoike CLI Reference](/reference/hoike-cli/#one-pass-from-a-configuration---config).
+
+Upstream holds deltas that name their target to test vectors assembled
+independently of the writer, and carries one across the air gap in a CI
+job, with bundles of a few hundred certificates. Delta chains are not
+covered. See [Air-Gap Deployments](/deploy/air-gap/).
+
+### Example
+
+```sh
+ahu delta enterprise-epoch41.ahu enterprise-epoch42.ahu \
+  -o enterprise.delta.ahu
+
+# At the destination, without installing: rebuild the bundle and verify it
+ahu apply enterprise-epoch41.ahu enterprise.delta.ahu -o rebuilt.ahu
+ahu verify rebuilt.ahu --config /etc/hoike/hoike.toml
+```
+
+---
+
 ## ahu apply
 
-Apply one or more delta bundles to a base bundle, producing a new combined
-bundle.
+Apply one or more delta bundles to a base bundle, producing a materialized
+full bundle.
 
 ```
 ahu apply <BASE> <DELTAS>... -o <OUT> [OPTIONS]
@@ -323,21 +407,27 @@ ahu apply <BASE> <DELTAS>... -o <OUT> [OPTIONS]
 
 ### Description
 
-Applies delta bundles to a base bundle to produce a new full bundle. This
-is the incremental update mechanism: instead of transferring a complete
-bundle each time, the signer can produce small deltas containing only the
-changed entries.
-
+Applies delta bundles to a base bundle to produce a new full bundle.
 Deltas are applied in the order specified on the command line. The
 resulting bundle is a complete, self-contained ahu file.
 
-By default the output is an **unsigned intermediate bundle** -- fine for
-inspection, but not installable on a serving node. Passing `--seal-key`
-together with `--seal-cert` and at least one `--input-signer-pin` (the
-three are required as a set) produces an authenticated, sealed result
-suitable for installation.
+There are two cases.
 
-The output bundle:
+**A single delta that names its target** (since 0.4.0) -- the kind
+`ahu delta`, `hoike sign --config --delta-out` and a signer with
+`urgent_revocation = "delta"` write. With no `--seal-key`, the output is
+the producer's own sealed bundle, byte for byte, or the command fails. No
+key is needed, the bundle keeps the producer's seal, epoch and Bundle ID,
+and the destination admits it like any other bundle.
+
+**Any other delta, or several deltas.** By default the output is an
+**unsigned intermediate bundle** -- fine for inspection, but not
+installable on a serving node. Passing `--seal-key` together with
+`--seal-cert` and at least one `--input-signer-pin` (the three are required
+as a set) produces an authenticated, sealed result suitable for
+installation.
+
+In that second case the output bundle:
 
 - Contains all entries from the base, with additions and modifications
   from the deltas applied
@@ -348,16 +438,20 @@ The output bundle:
 - Carries its **own Bundle ID** (0.3.0): a UUIDv8 derived from the
   delta-chain head digest, not a copy of the base bundle's ID
 
-> **hoike does not generate delta bundles.** The format, `ahu diff`,
-> `ahu apply` and the admin apply route all handle deltas, but no signer
-> path produces one today -- every generation hoike signs is a full
-> bundle. `ahu apply` is exercised by the test suite against constructed
-> deltas. See [Delivery Status](/project/delivery-status/).
+> **Where deltas come from.** Since 0.4.0 a running signer writes a delta
+> beside the full bundle on an urgent pass with
+> `urgent_revocation = "delta"`, and `hoike sign --config --delta-out` and
+> `ahu delta` build one between any two generations. Each applies to the
+> one generation before it: there are no delta chains in what hoike
+> produces, and a serving node never serves a delta. 0.3.2 and earlier
+> produced no delta at all. See
+> [Delivery Status](/project/delivery-status/).
 
 ### Example
 
 ```sh
-# Apply a single delta (unsigned intermediate)
+# Apply a single delta. If it names its target, the output is the
+# producer's sealed bundle; otherwise an unsigned intermediate
 ahu apply base.ahu delta-42.ahu -o merged.ahu
 
 # Apply multiple deltas in sequence, then seal the result for installation

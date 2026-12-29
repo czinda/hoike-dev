@@ -75,18 +75,23 @@ source that knows about issuance (the 389 DS feeds, which populate the SQL
 issuance mirror). Operators who see `unauthorized` for a certificate they know
 is good should check this first.
 
-A related trap: a serial that the CRL revokes and that `--good-serials` also
-lists *with different zero-padding* (`0A` in one, `000A` in the other — the
-same integer, different bytes) produces two entries with the same CertID.
-`hoike sign` writes that bundle without complaint; the server rejects it at
-load with `bundle error: duplicate entry key at index N: <hex>`. A
-byte-identical serial is fine — revocation wins. Write good-serial lists in the
-same hex form the CA uses (`openssl x509 -noout -serial`), and run
-`hoike check` against the bundle before it leaves the signer.
+A serial is a number, and `hoike sign` reads it as one: `0A`, `000A`, `0x0a`
+and `00:0a` are the same serial, in the CRL and in `--good-serials` alike. A
+serial that is in both is signed once, as revoked, and the run says so:
 
-> **Fixed on `main`, not yet released.** There `hoike sign` reads a serial as a
-> number, so `0A`, `000A`, `0x0a` and `00:0a` are one entry, signed as
-> revoked, and a line that is not a hexadecimal serial stops the run with
-> the file and line number instead of being skipped.
+```
+Note: 1 serial(s) in good.txt are revoked in the CRL; they are signed as revoked.
+```
 
----
+A line in `--good-serials` that is not a hexadecimal serial of at most 20
+octets stops the run and names the line; nothing is written. Blank lines and
+lines starting with `#` are skipped.
+
+```
+Invalid serial in good.txt line 3: '0AZZ' — 'Z' is not a hexadecimal digit
+```
+
+Releases through 0.3.2 skipped such a line with a warning, and wrote a bundle
+with a duplicate entry key when a revoked serial was repeated with different
+zero-padding; readers refuse that bundle at load
+(`bundle error: duplicate entry key at index N: <hex>`).

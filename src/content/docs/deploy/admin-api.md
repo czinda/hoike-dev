@@ -26,9 +26,9 @@ role          = "viewer"          # default when omitted
 
 | Role | Can | Cannot |
 |------|-----|--------|
-| `viewer` | Read status, bundles, certificates, rotation state, gossip membership, effective config, anti-rollback state; run OCSP queries; extract a single entry from a bundle | Change anything |
-| `operator` | Everything a viewer can, plus reload bundles, inspect/verify/diff bundles, apply deltas, trigger on-demand signing | Rotate keys |
-| `administrator` | Everything | — |
+| `viewer` | Read status, bundles, certificates, rotation state, gossip membership, signer state, effective config, anti-rollback state; run OCSP queries; extract a single entry from a bundle | Change anything |
+| `operator` | Everything a viewer can, plus reload bundles, inspect/verify/diff bundles, apply deltas, trigger on-demand signing | Rotate keys; activate a signer or release its lease |
+| `administrator` | Everything, including key rotation, signer activation and lease release | — |
 
 Roles are strictly ordered (`viewer` < `operator` < `administrator`); a route's minimum role is checked on every request.
 
@@ -118,19 +118,54 @@ All paths are relative to `/api/admin`. All require a bearer token except `POST 
 
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
-| `GET` | `/status` | viewer | Process mode, uptime, loaded CAs, generation, freshness |
-| `GET` | `/bundles` | viewer | Loaded bundles per CA: `ca_label`, `producer_id`, `bundle_id`, `epoch`, `completeness`, `entry_count` and the validity window |
+| `GET` | `/status` | viewer | `version`, `mode`, `listen`, `uptime_secs`, `bundle_count`, `total_entries`, `scope_count` |
+| `GET` | `/bundles` | viewer | Loaded bundles per CA: `ca_label`, `producer_id`, `bundle_id`, `epoch`, `completeness`, `configured_completeness`, `entry_count`, the validity window, `newest_revocation` and `revocation_lag_secs`; see [Bundle fields](#bundle-fields) |
 | `GET` | `/bundles/{label}` | viewer | Detail for one CA's bundle |
 | `GET` | `/certs` | viewer | Responder and seal certificates with expiry |
 | `GET` | `/rotation` | viewer | Key-rotation monitor state per CA |
-| `GET` | `/gossip` | viewer | SWIM membership plus, per node and scope, the last announced epoch, `epochs_behind` and last-heard age |
-| `GET` | `/config` | viewer | Effective configuration with secrets redacted |
+| `GET` | `/gossip` | viewer | SWIM membership plus, per node and scope, the last announced epoch, `epochs_behind` and last-heard age, and since 0.4.0 one line per node under `nodes`; see [Fleet view](#fleet-view) |
+| `GET` | `/signer` | viewer | Since 0.4.0. Whether this node is signing, every other signer it has seen, and the signer lease; see [Signer state, activation and lease](#signer-state-activation-and-lease) |
+| `GET` | `/config` | viewer | Effective configuration with secrets redacted. Since 0.4.0 each CA whose CRL source is configured by `url` carries `crl_fetch`: the fetcher's last attempt and result, and the cached CRL's window and number |
 | `GET` | `/state` | viewer | Anti-rollback high-water marks |
 | `POST` | `/query` | viewer | Run an OCSP query against the local responder; body carries serial and issuer hashes |
 | `POST` | `/bundles/extract` | viewer | Return one entry from a bundle by CertID |
 | `GET` | `/serials?ca=&cursor=&limit=` | viewer | Enumerate a CA's issued serials from the issuance mirror (signer/combined nodes only) |
 | `GET` | `/serials/{serial-hex}?ca=` | viewer | Point lookup for one serial, including `excluded` rows |
 | `GET` | `/serials/changes?ca=&since=` | viewer | Cursor-based change feed over the mirror |
+
+### Bundle fields
+
+`GET /bundles` returns `{"bundles": [...], "total_entries": N}`, one entry
+per loaded bundle. Three fields are new in 0.4.0, and one changed meaning:
+
+| Field | Meaning |
+|-------|---------|
+| `completeness` | The completeness **in force**: `authoritative-complete` only when both the configuration and the admitted generation claim it. Since 0.4.0 this is the value in force; the configured value moved to the next field. |
+| `configured_completeness` | Since 0.4.0. What the configuration asks for. It differs from `completeness` while a downgraded generation is in service. |
+| `newest_revocation` | Since 0.4.0. The latest revocation time among the generation's entries, in Unix seconds, when the signer recorded one; otherwise `null`. Advisory: nothing admits, refuses or orders a bundle by it. |
+| `revocation_lag_secs` | Since 0.4.0. Seconds from `newest_revocation` to this node serving it. `null` until a generation with a later revocation has arrived in this process, so the generation a node starts with is not measured. |
+
+The same lag is exported as `hoike_revocation_propagation_seconds`; see
+[Monitoring and Alerting](/operate/monitoring/).
+
+### Fleet view
+
+Since 0.4.0 every gossip node announces what it holds on an interval
+(`gossip.reannounce_secs`), and `GET /gossip` reduces the announcements this
+node has heard to one line for each other node under `nodes`:
+
+| Field | Meaning |
+|-------|---------|
+| `node` | The announcing node's name |
+| `epochs_behind` | How many epochs behind the newest announced generation the node is |
+| `last_seen_unix`, `age_secs` | When the node last announced, and how long ago |
+
+The per-scope detail stays under `generations` (`origin_node`,
+`producer_id`, `issuer_key_hash`, `epoch`, `manifest_digest`,
+`last_seen_unix`, `age_secs`, `epochs_behind`, `stale`), and membership
+under `members`. Asking one node that hears the fleet covers every edge.
+The view is built from announcements, so a node that is silent shows a
+growing `age_secs`, not an error.
 
 ### Serials query routes
 
@@ -167,7 +202,7 @@ population.
 
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
-| `POST` | `/bundles/reload` | operator | Re-read `bundle_dir`, applying seal trust and anti-rollback checks |
+| `POST` | `/bundles/reload` | operator | Re-read `bundle_dir`, applying seal trust and anti-rollback checks. Since 0.4.0 it writes a `bundle_reload` audit event with the operator's name |
 | `POST` | `/bundles/inspect` | operator | Parse a bundle and return its manifest |
 | `POST` | `/bundles/verify` | operator | Verify a bundle's seal against the configured trust policy; see the contract below |
 | `POST` | `/bundles/diff` | operator | Compare two generations |
@@ -197,6 +232,8 @@ A structurally valid but untrusted upload returns HTTP 200 with `overall_ok: fal
 
 Signing routes share the signer mutex with scheduled production, so an on-demand run never interleaves with a scheduled one.
 
+Since 0.4.0 both signing routes answer `409` while the node is not the one signing: a standby, a signer stalled by `on_foreign_signer = "stall"`, or a signer that does not hold the lease. The body is `{"detail": "...", "signer_state": "standby" | "stalled" | "no_lease"}`.
+
 A successful `POST /sign/{label}` returns the identity of what it produced:
 
 ```json
@@ -216,10 +253,78 @@ A successful `POST /sign/{label}` returns the identity of what it produced:
 
 The `rotation_command` run by `POST /rotate/{label}` is executed through `sh -c` exactly as configured, with no arguments added.
 
+### Signer state, activation and lease
+
+Since 0.4.0, for the `[signer]` and `[signer.lease]` settings in the [Configuration Reference](/reference/configuration/#signer). The procedures that use these routes are in the [Operations Runbook](/operate/runbook/steady-state/).
+
+| Method | Path | Role | Description |
+|--------|------|------|-------------|
+| `GET` | `/signer` | viewer | Whether this node is signing, and why not if it is not |
+| `POST` | `/signer/activate` | administrator | Make a standby or stalled signer start signing without a restart |
+| `POST` | `/signer/release` | administrator | Give the signer lease up on purpose, for a planned handover |
+
+**`GET /signer`** answers `{"signs": false}` on an edge. On a signer or combined node:
+
+| Field | Meaning |
+|-------|---------|
+| `signs` | `true` |
+| `state` | `active`, `standby`, `stalled`, or `no_lease` (a node with a signer lease it does not hold) |
+| `detail` | Why the node is not signing, as text; `null` when active |
+| `stalled_by` | The foreign generation that stalled this node; `null` otherwise |
+| `on_foreign_signer` | The configured policy, `alert` or `stall` |
+| `chain_generations` | The configured `signer.chain_generations` |
+| `foreign_generation_total` | How many times another node's generation for one of this node's CAs has been seen |
+| `foreign_generations` | Those sightings |
+| `behind_fleet` | Announcements for this node's CAs that are ahead of, or forked from, what it holds: `ca`, `origin_node`, `announced_epoch`, `local_epoch` |
+| `lease` | `null` without `[signer.lease]`. Otherwise `holder` (this node's name in the lease), `held`, `ttl_secs`, `store_error` (set when the last renewal failed) and `scopes`, each CA's row in the lease store or the error reading it |
+
+**`POST /signer/activate`** is the operator's statement that every other signer for these CAs is stopped. Nothing checks that for you. The body is optional: empty, or `{"force": true}`. Any other field is a `400`.
+
+- Activation re-reads the bundle directory first, so the first epoch the node signs follows the newest generation delivered to it. If the bundles on disk cannot be loaded it answers `409`, unless forced.
+- It answers `409` with a `behind_fleet` list if another node has announced a generation this node does not hold. Import the latest published bundle for each CA listed and retry. `{"force": true}` overrides the refusal: use it only when the other signer is known to be stopped and its last generation is to be superseded. Under a lease this check does not apply, because the lease store issues the epoch.
+- On a node in `no_lease` it answers `409`: a lease is not granted by an operator, it is released by the holder.
+- On a node that is already active it answers `200` with `"was": "active"` and changes nothing.
+- On an edge it answers `400`.
+
+A successful activation writes the audit event `signer_activated` with the operator's name and returns:
+
+```json
+{
+  "status": "ok",
+  "state": "active",
+  "was": "standby",
+  "forced": false,
+  "behind_fleet": [],
+  "next": "the next scheduled pass signs; POST /api/admin/sign/all signs now"
+}
+```
+
+Activation lasts until the process restarts. Set `standby = false` in the configuration to make it permanent.
+
+**`POST /signer/release`** takes no body. The node finishes any pass in progress, gives the lease up and becomes a standby, so another signer takes over within one renewal interval instead of a whole TTL. It writes the audit event `signer_lease_released` and returns `{"status": "ok", "state": "standby", "held": true|false, "next": "..."}`, where `held` says whether the node held the lease when it was called. The node competes for the lease again after `POST /signer/activate`, or after a restart unless `signer.standby = true`. On a node without `[signer.lease]`, or on an edge, it answers `400`.
+
+Without a lease there is no election and no fencing: these routes move signing because an operator says so. Upstream has tested the lease with two signer processes on one host against single PostgreSQL and MariaDB servers: no clustered or managed database, no database failover and no real network partition.
+
+## Routes outside `/api/admin`
+
+Two sets of routes added in 0.4.0 are not part of the admin API. They take no bearer token and no role applies to them.
+
+| Method | Path | Listener | Description |
+|--------|------|----------|-------------|
+| `GET` | `/healthz` | `server.health_listen`, and `server.metrics_listen` | `200` while the process serves HTTP |
+| `GET` | `/readyz` | `server.health_listen`, and `server.metrics_listen` | `200` when every configured CA has a bundle loaded and the clock is inside its validity window; `503` with the reason for each CA otherwise |
+| `GET` | `/.well-known/ahu/<label>.ahu` | OCSP listener, with `server.publish_bundles = true` | The bundle this node serves for that CA |
+| `GET` | `/.well-known/ahu/by-digest/<manifest SHA-256 hex>` | as above | The bundle with that manifest digest |
+| `GET` | `/.well-known/ahu/delta/<manifest SHA-256 hex>` | as above | The delta this node holds that produces that bundle, or `404` |
+
+The health routes are never on the OCSP port, where every path is an OCSP request. The bundle routes are unauthenticated by design: a bundle is public, sealed data, and the reader authenticates it. Response bodies, headers and limits are in the [Configuration Reference](/reference/configuration/#health-probes).
+
 ## Errors
 
-Errors are returned as short JSON strings with conventional status codes: `401` missing or expired token, `403` insufficient role, `409` signer busy, `422` malformed input, `429` login rate exceeded, `503` feature not built or capacity exhausted. Error bodies never include stack traces, file paths, or key material.
+Errors are returned as short JSON strings with conventional status codes: `401` missing or expired token, `403` insufficient role, `409` signer busy, or (since 0.4.0) a signer that is in standby, stalled or without the lease, or an activation that was refused, `422` malformed input, `429` login rate exceeded, `503` feature not built or capacity exhausted. Error bodies never include stack traces, file paths, or key material.
 
 ## Audit trail
 
-Bundle loads, installations, signing runs, routing collisions and serials queries emit [audit events](/operate/audit-logging/). Login success and failure are not yet audited, and only `serials_query` carries the operator name; both gaps are tracked.
+Bundle loads, installations, signing runs, routing collisions and serials queries emit [audit events](/operate/audit-logging/). Since 0.4.0 the admin API's own actions are audited with the operator's name: `operator_login`, `operator_login_failed` and `operator_logout` for sessions, `bundle_reload` for `POST /bundles/reload`, `key_rotation` for `POST /rotate/{label}`, `signer_activated` and `signer_lease_released` for the signer routes, and the `signer_generation` and `signer_generation_failed` events of on-demand signing carry `operator`. In 0.3.2 and earlier, logins were not audited and only `serials_query` carried the operator name.
+
+With `[audit] path` set, every one of these is also appended to the chained audit file, which `hoike audit verify` checks; see the [hoike CLI Reference](/reference/hoike-cli/#hoike-audit).

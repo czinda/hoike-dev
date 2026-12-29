@@ -35,9 +35,9 @@ page. Write a token and the build fills it in from `src/data/release.json`:
 
 | Token | Example value |
 |---|---|
-| `%%release.version%%` | `0.3.2` |
-| `%%release.tag%%` | `v0.3.2` |
-| `%%release.image.reference%%` | `ghcr.io/czinda/hoike:0.3.2` |
+| `%%release.version%%` | `0.4.0` |
+| `%%release.tag%%` | `v0.4.0` |
+| `%%release.image.reference%%` | `ghcr.io/czinda/hoike:0.4.0` |
 | `%%release.image.digest%%` | `sha256:...` |
 | `%%release.archives.x86_64-unknown-linux-gnu.size_mb%%` | `10.5` |
 | `%%release.manual.tests_all_features%%` | `462` |
@@ -66,9 +66,13 @@ When hoike publishes a new tag (archives and container image included):
    `release.json`, `cli-help.md` and `HOIKE_REF`. It stops if an artifact is missing or does not
    verify, so the site cannot announce a release that is not published.
 3. Fill in `manual` in `release.json`: the release date and the two test counts.
-4. Write what a script cannot: the release notes, upgrade steps, delivery status, and any page whose
+4. Regenerate the runbook pages from the tag's `docs/operations.md`, then read the diff:
+   ```bash
+   python3 scripts/sync-runbook.py /path/to/hoike-at-the-tag v0.4.0
+   ```
+5. Write what a script cannot: the release notes, upgrade steps, delivery status, and any page whose
    behaviour changed.
-5. `npm run build`, open a pull request.
+6. `npm run build`, open a pull request.
 
 ## Build and deploy
 

@@ -12,7 +12,12 @@ the recorded one.
 The full per-client tables are in the repository:
 [`docs/interop-matrix.md`](https://github.com/czinda/hoike/blob/main/docs/interop-matrix.md).
 This page is the operator's summary. Recorded 2026-12-17 on Ubuntu 24.04
-(x86-64).
+(x86-64); the live-signing count was added and the run repeated on
+2026-12-18 with the same results. 0.4.0 adds no client and no server
+configuration to this matrix. The evidence 0.4.0 does add (three more
+ML-DSA verifiers, a live 389 DS, PostgreSQL and MariaDB over TLS) is
+elsewhere and is listed under
+[Other interoperability evidence in 0.4.0](#other-interoperability-evidence-in-040).
 
 ## What an operator should take from it
 
@@ -103,9 +108,9 @@ scenario that is two requests out of 36:
 
 So the live evidence is this: OpenSSL 3.0 and Java 21 each verified a
 `revoked` response that hoike signed on demand with an ECDSA P-256 key under
-a delegated responder certificate, over HTTP POST. On `main` the test run
-counts the on-demand signatures and fails unless there is one per
-nonce-sending client.
+a delegated responder certificate, over HTTP POST. The test run counts the
+on-demand signatures in the server log and fails unless there is exactly
+one per nonce-sending client, so this number is checked, not assumed.
 
 Not measured against a running server: live signing with RSA or any key
 other than ECDSA P-256, live signing with the CA key, a live `good` or a
@@ -141,9 +146,18 @@ None of the following is tested, so none is qualified:
   GnuTLS and Firefox.
 - OCSP stapling through nginx, Apache or HAProxy.
 - `certmonger` and RHCS as clients.
-- P-384, P-521 and ML-DSA response signatures. ML-DSA is checked against
-  OpenSSL 3.5 separately; see
+- P-384, P-521 and ML-DSA response signatures. This matrix is classical
+  algorithms only. ML-DSA responses are checked separately, from files, by
+  OpenSSL 3.5 and, since 0.4.0, Bouncy Castle 1.87, the Go standard library
+  and Python `cryptography` 51; no ML-DSA client has queried a running
+  hoike. See
   [Post-Quantum Readiness](/evaluate/post-quantum/#interoperability-testing).
+- CertIDs whose digest algorithm carries no NULL parameter. hoike 0.4.0
+  matches a CertID with or without it
+  ([Request Path](/evaluate/request-path/#with-or-without-the-null-parameter)),
+  which its own tests cover; agreement with Synta-encoded requests is not
+  tested.
+- Requests with more than one CertID.
 - Clock skew and answers close to expiry, batched bundles, and a caching
   proxy in the path.
 - A `good` answer under a delegated responder certificate.
@@ -151,6 +165,18 @@ None of the following is tested, so none is qualified:
   [What the live-nonce row measures](#what-the-live-nonce-row-measures).
 
 Tracked in [czinda/hoike#28](https://github.com/czinda/hoike/issues/28).
+
+## Other interoperability evidence in 0.4.0
+
+None of this is part of the client matrix above. Each item records test
+evidence with what it does not show; none is a conformance or validation
+claim.
+
+| What | Tested against | Not tested |
+|---|---|---|
+| ML-DSA response signatures, at all three levels | Bouncy Castle 1.87 (JDK 21) issues an ML-DSA CA, a delegated responder certificate and a CRL that hoike consumes; Bouncy Castle, Go 1.27 (`crypto/mldsa`) and Python `cryptography` 51 verify hoike's batch and live nonce responses and refuse altered ones. No defect found. | NSS, GnuTLS, wolfSSL, a Dogtag ML-DSA CA, a hardware HSM, any client over HTTP. See [Post-Quantum Readiness](/evaluate/post-quantum/#interoperability-testing). |
+| The four 389 DS change feeds | Live 389 DS 2.5 and 3.1 in CI. Seven defects found and fixed. | A Dogtag CA: the records are written by the tests in Dogtag's form. See [Issuance Mirror](/evaluate/issuance-mirror/). |
+| PostgreSQL and MariaDB issuance mirrors, with TLS | PostgreSQL 14 and 17, MariaDB 10.11 and 11.4 in CI. | Managed and clustered databases, connection poolers, MySQL itself. See [Issuance Mirror](/evaluate/issuance-mirror/). |
 
 ## Running it
 

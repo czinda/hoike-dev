@@ -37,22 +37,37 @@ No-entry serials are handled by completeness:
 - **`completeness = "authoritative-complete"`** — the scope provably covers every certificate the CA issued, so a serial with no stored entry was never issued. The edge forwards the no-entry request to the scope's `forward_to` signer, which synthesizes a signed RFC 6960 `certStatus: unknown` response for it.
 - **`completeness = "partial"`** — the edge cannot prove a serial with no entry was never issued, so the request is answered locally with the unsigned `unauthorized` error.
 
-> **In 0.3.2 and earlier this follows the configured value only.** A node
-> whose CA is configured `authoritative-complete` forwards for, or signs, a
-> fresh `unknown` even when the generation it is serving was downgraded to
-> `partial` by the signer, or has expired
-> ([#59](https://github.com/czinda/hoike/issues/59)). The same applies to
-> `nonce_policy = "live"`.
->
-> **Fixed on `main`, not yet released.** There a scope is
-> `authoritative-complete` only when the configuration and the admitted
-> bundle both say so. A downgraded generation is answered `unauthorized`
-> with no signing and no forwarding; a nonce request before the generation's
-> `thisUpdate` or at or after its `nextUpdate` is answered `tryLater`; and a
-> signed `unknown` never outlives the generation's `nextUpdate`. See
-> [Release Notes](/project/release-notes/#unreleased).
+A miss is answered from the generation the node is serving, not from the
+configuration alone. A scope is `authoritative-complete` only when the
+configuration **and** the admitted bundle's manifest both say so, and the same
+applies to `nonce_policy = "live"`:
+
+| Scope of the serving generation | Request | Answer |
+|---|---|---|
+| `partial`, or a generation the signer downgraded to `partial` | any | unsigned `unauthorized`, with no signing and no forwarding |
+| `authoritative-complete` | no nonce | unsigned `unauthorized` |
+| `authoritative-complete`, inside its window | nonce, `live` on a node with the key | signed `unknown`, nonce echoed |
+| `authoritative-complete`, inside its window | nonce, `forward` | forwarded to `forward_to` |
+| `authoritative-complete`, before `thisUpdate` or at or after `nextUpdate` | nonce | unsigned `tryLater` |
+
+A signed `unknown` never outlives the generation's `nextUpdate`. A live
+`unknown` that cannot be signed is answered `internalError`, not
+`unauthorized`. A downgraded generation stays partial on every node that
+admits it, across reloads and restarts, until a complete one replaces it.
+
+> **0.3.2 and earlier followed the configured value only.** A node whose CA
+> was configured `authoritative-complete` forwarded for, or signed, a fresh
+> `unknown` even when the generation it was serving had been downgraded to
+> `partial` by the signer, or had expired
+> ([#59](https://github.com/czinda/hoike/issues/59)). See
+> [Release Notes](/project/release-notes/#040--2026-12-28) and the
+> [runbook](/operate/runbook/steady-state/#steady-state).
 
 The `forward_to` URL is **required** when `nonce_policy = "forward"`. It must point to a signer (or combined-mode node) that has the signing keys for this CA.
+
+When the edge answers in the upstream's place — the upstream is unreachable, or the forward is refused locally — the client is sent `tryLater` or `internalError`, and `hoike_requests_total{status}` records that answer. `status="forwarded"` means the upstream's answer was relayed; `hoike_nonce_requests_total{outcome="forwarded"}` counts forward attempts, whatever came back. In 0.3.2 and earlier all of these were counted as `forwarded`.
+
+With `server.multi_certid = "reject"` (0.4.0; the default is `"first"`) a request with more than one `CertID` is answered `malformedRequest`, including one that `forward` would otherwise send upstream.
 
 ### `live`
 
@@ -63,12 +78,14 @@ nonce_policy = "live"
 
 Every request is signed fresh, including the client's nonce in the response. This provides the strongest replay protection but the lowest throughput — every request requires a signing operation.
 
-`live` works with an ECDSA signing key in either form:
+`live` uses the same key and `sig_alg` as batch signing, in either form:
 
-- **File key** — `[ca.signing_key] type = "file"` with a PKCS#8 ECDSA key.
+- **File key** — `[ca.signing_key] type = "file"` with a PKCS#8 key.
 - **PKCS#11 HSM key** — `[ca.signing_key] type = "pkcs11"`. Before serving, the HSM key proves ownership of the responder certificate by signing a preflight message that hoike verifies under the certificate's public key; the private key never leaves the module.
 
-ML-DSA keys remain unsupported for live signing (`nonce_policy = "live"` with an ML-DSA `sig_alg` is a startup error).
+The demo key signs live responses with ECDSA P-256 only: `nonce_policy = "live"` with an ML-DSA `sig_alg` and `type = "demo"` is a configuration error. Live requests for one CA are signed one at a time, so an HSM's signing latency bounds that CA's nonce throughput.
+
+A signer stalled by `on_foreign_signer = "stall"` still signs live responses: they are signed per request and fork nothing.
 
 **`live` is only valid on signer or combined mode.** Configuring `nonce_policy = "live"` on an edge node is a **startup error**, because edge nodes have no signing keys.
 
