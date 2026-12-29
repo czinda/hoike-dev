@@ -17,22 +17,18 @@ keyless, so an edge host compromise yields no signing capability. Keep it that
 way — an edge needs `bundle_dir` (read-only is fine) and its own state
 directory, nothing else.
 
-`deploy/systemd/` ships a hardened unit per profile;
-[Deployment Packaging](/deploy/packaging/) gives the install commands and the
-measured `systemd-analyze security` exposure scores. The container image (`ghcr.io/czinda/hoike`) runs as
+`deploy/systemd/` ships a hardened unit per profile and `deploy/README.md`
+gives the install commands and the measured `systemd-analyze security`
+exposure scores. The container image (`ghcr.io/czinda/hoike`) runs as
 `nonroot:nonroot`, **uid 65532**: every volume the responder writes, the state
 directory above all, must be writable by that uid or the first write fails with
 `Permission denied (os error 13)`. Only port 2560 is exposed; publish the admin
 and metrics listeners yourself, on a private interface.
 
-How a bundle gets from signer to edge is your choice and hoike does not do it
-for you: a shared read-only volume, `rsync`, an artifact store, or a USB stick.
-Automatic pull-on-announce over gossip is in the design document and is **not
-implemented** — receiving a generation announcement records it in the fleet
-table and nothing more.
-
----
-
+How a bundle gets from signer to edge is your choice: a shared read-only
+volume, `rsync`, an artifact store, a USB stick — or, since this release,
+hoike itself over gossip ([Steady state](/operate/runbook/steady-state/#steady-state), "Pulling bundles over gossip"). That is off by
+default, and a node's first bundle always arrives by one of the other means.
 
 ## What lives where
 
@@ -95,8 +91,9 @@ Obsolete snapshots are deleted when a new generation commits, so
 `generations/` normally holds one file per active CA. Expect the state
 directory to be roughly the size of your bundles.
 
-**One writer per state directory.** `serve`, `init-state` and `import` each
-hold an exclusive `flock` on `.writer.lock` for their whole lifetime. A second
+**One writer per state directory.** `serve`, `init-state`, `import` and
+`sign --config` each hold an exclusive `flock` on `.writer.lock` for their
+whole lifetime. A second
 writer fails immediately and says so:
 
 ```
@@ -117,5 +114,3 @@ directory between hosts. Each edge gets its own.
 `/etc/hoike/hoike.toml` in the shipped layout, `--config` elsewhere. The
 shipped RPM template deliberately does not start: it has no CA scope, so
 `hoike check` fails until you add one.
-
----

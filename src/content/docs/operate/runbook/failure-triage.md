@@ -45,6 +45,9 @@ second signer was brought up for a CA that already had one, or a signer was
 restored from a backup and resumed producing from an earlier point while the
 original kept going.
 
+With chained generations ([Steady state](/operate/runbook/steady-state/#steady-state)) this is also what an edge reports when the next
+epoch names a predecessor other than the generation the edge holds.
+
 Stop one of the two producers before you touch anything else. Decide which
 chain is authoritative (the one the fleet has actually been serving — compare
 `hoike_bundle_epoch` and the `bundle_id` values in `GET /api/admin/bundles`
@@ -99,9 +102,6 @@ normal; a read-only *state* directory is not.
 Anything unclassified. Read the log line; the error text is specific even when
 the bucket is not.
 
----
-
-
 ## Rollback of a bad generation
 
 This is the awkward one, and the honest answer is: **you cannot un-publish a
@@ -134,5 +134,3 @@ Do not attempt rollback by editing `state.json`, deleting
 `high_water_marks` entries, or republishing an older file. The first two
 destroy the integrity property you deployed this software for; the third is
 what `reason="rollback"` is for.
-
----

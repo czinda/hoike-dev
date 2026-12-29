@@ -125,18 +125,19 @@ operator needs to run it:
   backup and restore, upgrade, failure triage, capacity figures;
 - [Deployment Packaging](/deploy/packaging/) -- hardened systemd
   units, an RPM spec, a two-tier compose example and the container image;
-- [Monitoring and Alerting](/operate/monitoring/) -- 17 Prometheus
+- [Monitoring and Alerting](/operate/monitoring/) -- 30 Prometheus
   alerts with unit tests and a Grafana dashboard.
 
 See the [Release Notes](/project/release-notes/) for what changed and
 [Release Artifacts](/project/release-artifacts/) for which download runs on
 which host.
 
-**New in 0.3.2:** bundle seals in ML-DSA and RSA as well as ECDSA P-256,
-with `[crypto]` policy applied to the seal key; ML-DSA signing keys in the
-encoding OpenSSL writes; security headers on the web UI and admin API; and a
-[client interoperability matrix](/evaluate/client-interop/) run in CI. Red Hat
-Enterprise Linux is supported from RHEL 10. See [CMS Seals](/evaluate/cms-seals/).
+**New in 0.4.0:** a standby signer and a signer lease that fails over on
+its own; incremental signing and delta generations; bundles pulled over
+gossip; CRL sources by URL and from a directory; health probes; a chained
+audit file that can be verified; and fleet freshness metrics. Every one is
+off until configured, and none has run across hosts or at scale. See the
+[Release Notes](/project/release-notes/#040--2026-12-28).
 
 **New in 0.3.1:** RSA, P-384 and P-521 OCSP signing on file keys and HSMs,
 live nonce signing for every algorithm, a `[crypto]` policy, a PKCS#11 token

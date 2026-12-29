@@ -1,0 +1,269 @@
+{
+  "sidebar": [
+    {
+      "label": "Evaluate",
+      "collapsed": true,
+      "items": [
+        {
+          "slug": "evaluate/what-is-hoike"
+        },
+        {
+          "slug": "evaluate/features"
+        },
+        {
+          "slug": "project/delivery-status",
+          "label": "What is and is not built"
+        },
+        {
+          "label": "How it works",
+          "collapsed": true,
+          "items": [
+            {
+              "slug": "evaluate/architecture",
+              "label": "Architecture overview"
+            },
+            {
+              "slug": "evaluate/request-path"
+            },
+            {
+              "slug": "evaluate/response-production"
+            },
+            {
+              "slug": "evaluate/issuance-mirror"
+            },
+            {
+              "slug": "evaluate/ahu-format"
+            },
+            {
+              "slug": "evaluate/dual-algorithm"
+            }
+          ]
+        },
+        {
+          "label": "Standards and compliance",
+          "collapsed": true,
+          "items": [
+            {
+              "slug": "evaluate/rfc-support"
+            },
+            {
+              "slug": "evaluate/client-interop"
+            },
+            {
+              "slug": "evaluate/post-quantum"
+            },
+            {
+              "slug": "evaluate/cms-seals"
+            },
+            {
+              "slug": "evaluate/fips"
+            },
+            {
+              "slug": "evaluate/niap"
+            },
+            {
+              "slug": "evaluate/stig"
+            }
+          ]
+        },
+        {
+          "slug": "evaluate/security-audit-2026-10"
+        }
+      ]
+    },
+    {
+      "label": "Deploy",
+      "collapsed": true,
+      "items": [
+        {
+          "label": "Quick start",
+          "items": [
+            {
+              "slug": "deploy/install"
+            },
+            {
+              "slug": "deploy/first-bundle"
+            },
+            {
+              "slug": "deploy/first-responder"
+            }
+          ]
+        },
+        {
+          "label": "Choose a mode",
+          "collapsed": true,
+          "items": [
+            {
+              "slug": "deploy/signer"
+            },
+            {
+              "slug": "deploy/edge"
+            },
+            {
+              "slug": "deploy/combined"
+            },
+            {
+              "slug": "deploy/air-gap"
+            }
+          ]
+        },
+        {
+          "slug": "deploy/packaging"
+        },
+        {
+          "label": "Configure",
+          "collapsed": true,
+          "items": [
+            {
+              "slug": "deploy/revocation-sources"
+            },
+            {
+              "slug": "deploy/multi-ca"
+            },
+            {
+              "slug": "deploy/nonce-policies"
+            },
+            {
+              "slug": "deploy/crypto-policy"
+            },
+            {
+              "slug": "deploy/seal-trust"
+            },
+            {
+              "slug": "deploy/tls"
+            },
+            {
+              "slug": "deploy/gossip"
+            },
+            {
+              "slug": "deploy/admin-api"
+            },
+            {
+              "slug": "deploy/web-ui"
+            }
+          ]
+        },
+        {
+          "slug": "deploy/hardening"
+        }
+      ]
+    },
+    {
+      "label": "Operate",
+      "collapsed": true,
+      "items": [
+        {
+          "label": "Runbook",
+          "collapsed": true,
+          "items": [
+            {
+              "slug": "operate/runbook",
+              "label": "Start here"
+            },
+            {
+              "slug": "operate/runbook/outage-budget"
+            },
+            {
+              "slug": "operate/runbook/topologies"
+            },
+            {
+              "slug": "operate/runbook/bringing-a-ca-online"
+            },
+            {
+              "slug": "operate/runbook/steady-state"
+            },
+            {
+              "slug": "operate/runbook/failure-triage"
+            },
+            {
+              "slug": "operate/runbook/backup-and-restore"
+            },
+            {
+              "slug": "operate/runbook/upgrade"
+            },
+            {
+              "slug": "operate/runbook/rotation"
+            },
+            {
+              "slug": "operate/runbook/capacity"
+            },
+            {
+              "slug": "operate/runbook/air-gap"
+            },
+            {
+              "slug": "operate/runbook/sharp-edges"
+            }
+          ]
+        },
+        {
+          "slug": "operate/monitoring"
+        },
+        {
+          "slug": "operate/key-rotation"
+        },
+        {
+          "slug": "operate/anti-rollback"
+        },
+        {
+          "slug": "operate/upgrading"
+        },
+        {
+          "slug": "operate/audit-logging"
+        }
+      ]
+    },
+    {
+      "label": "Reference",
+      "collapsed": true,
+      "items": [
+        {
+          "slug": "reference/configuration"
+        },
+        {
+          "slug": "reference/hoike-cli"
+        },
+        {
+          "slug": "reference/ahu-cli"
+        },
+        {
+          "slug": "reference/cli-help"
+        },
+        {
+          "slug": "reference/rust-api",
+          "label": "Rust API"
+        }
+      ]
+    },
+    {
+      "label": "Project",
+      "collapsed": true,
+      "items": [
+        {
+          "slug": "project/release-notes"
+        },
+        {
+          "slug": "project/release-artifacts"
+        },
+        {
+          "slug": "project/delivery-status"
+        },
+        {
+          "label": "Contributing",
+          "collapsed": true,
+          "items": [
+            {
+              "slug": "project/development-setup"
+            },
+            {
+              "slug": "project/testing"
+            },
+            {
+              "slug": "project/contributing"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "excluded": []
+}

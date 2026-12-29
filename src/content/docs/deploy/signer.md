@@ -24,7 +24,7 @@ mode   = "signer"
 listen = "127.0.0.1:2560"
 ```
 
-A signer's job is to produce ahu bundles. It writes each generation to `bundle_dir/<label>.ahu`; **getting that file to the edges is up to you** — a shared read-only volume, a scheduled copy, or removable media (see [Edge Mode](/deploy/edge/#bundle-acquisition)). Gossip announces new generations but does not carry or fetch them.
+A signer's job is to produce ahu bundles. It writes each generation to `bundle_dir/<label>.ahu`; **getting that file to the edges is up to you** — a shared read-only volume, a scheduled copy, or removable media (see [Edge Mode](/deploy/edge/#bundle-acquisition)). Gossip announces new generations; it fetches them only where pull-on-announce is switched on, which is off by default (see [Gossip Configuration](/deploy/gossip/#pulling-bundles-over-gossip)).
 
 A signer still answers OCSP on `server.listen` — that is how edges relay nonce-bearing requests to it under `nonce_policy = "forward"` — but it is not meant to face relying parties. Bind it to a private interface, as the example does with `127.0.0.1`.
 
@@ -36,7 +36,7 @@ Each `[[ca]]` section declares a revocation source that the signer polls for cer
 
 ### CRL (implemented)
 
-The CRL adapter reads a DER- or PEM-encoded CRL from a local path:
+The CRL adapter reads a DER- or PEM-encoded CRL from a local path, or fetches it from a URL:
 
 ```toml
 [[ca]]
@@ -48,7 +48,9 @@ path        = "/var/lib/hoike/crls/enterprise.crl"
 issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"   # required
 ```
 
-The signer re-reads the CRL file on every batch cycle. **hoike does not fetch CRLs**: `path` is a local file, and an external process (for example `cron` + `curl`) is responsible for keeping it up to date. Write the new CRL to a temporary file and rename it into place.
+The signer re-reads the CRL file on every batch cycle. With `path`, an external process (for example `cron` + `curl`) is responsible for keeping the file up to date: write the new CRL to a temporary file and rename it into place.
+
+Since 0.4.0 the source takes `url` in place of `path` (exactly one of the two), and the signer fetches the CRL itself over `http://` or `https://`, or from a directory entry over `ldap://` or `ldaps://` (builds with `dogtag-sync`). The last accepted CRL is cached under `state_db/crl-cache/`, signing continues from the cache while the CRL host is down until the CRL's `nextUpdate`, and a CRL older than the cached one is refused. See [Revocation Sources](/deploy/revocation-sources/#crl-by-url).
 
 A CRL lists revocations, not issuances. A CRL-backed scope is therefore `partial`, and with no further input it can answer only `revoked` (for a serial on the CRL) or `unauthorized` (for everything else, including every valid certificate you have issued). The one-shot `hoike sign` command accepts `--good-serials FILE` to add `good` entries; there is no configuration key for it, so a signer running as a service gets positive issuance only from a directory source. If you see `unauthorized` for a certificate you know is good, check this first.
 
@@ -95,6 +97,44 @@ type        = "crl"
 path        = "/var/lib/hoike/crls/enterprise.crl"
 issuer_cert = "/etc/hoike/trust/enterprise-ca.crt"
 ```
+
+A scheduled pass runs `batch_interval` seconds after the previous one. In 0.3.2 and earlier, with `urgent_revocation` on, the interval was rounded up to a multiple of the 300-second urgent poll.
+
+Each pass writes a `signer_generation` audit event. A pass that fails writes `signer_generation_failed` with its `trigger` and counts in `hoike_signer_generation_failures_total{trigger}`; the node keeps the generation it has and the loop tries again at the next `batch_interval`.
+
+### Incremental Signing
+
+By default every scheduled and on-demand pass signs a response for every certificate. With `incremental_signing = true` on a `[[ca]]` (off by default, new in 0.4.0), a pass keeps a certificate's responses when they still state what the source states and have at least half of a new response's validity left, signs the rest and the oldest kept responses up to the pass's share, and publishes an ordinary full bundle under a new epoch. Nothing changes on an edge.
+
+```toml
+[[ca]]
+label               = "enterprise-issuing-01"
+incremental_signing = true     # default false
+batch_interval      = 3600
+validity_secs       = 86400
+```
+
+- `batch_interval` must be under half of `validity_secs`; the configuration is refused otherwise.
+- **Outage tolerance is about half the validity, not all of it.** A generation always has at least half of `validity_secs` ahead of it and no more is promised: about 12 hours with the defaults, where whole passes leave nearly all of it. Raise `validity_secs` if that matters more than the signing saved.
+- A new signing key, responder certificate or algorithm means a whole generation; so does a signer that holds no generation of its own, or one that has just taken the lease.
+- It saves signatures — HSM time — not I/O: the source is still read in full and the whole bundle is still written.
+
+`hoike_signer_certificates_total{ca,how}` counts certificates `signed` and `kept`, and the `signer_generation` audit event carries both. Upstream tested this in one process with a list standing for the CA; it has not been measured on a large CA or an HSM. The [runbook](/operate/runbook/steady-state/) describes a pass.
+
+### Signing Threads
+
+`sign_threads` in the `[signer]` block signs a pass on several threads (default 1), for scheduled, on-demand and delta passes. The bundle does not depend on the thread count. With a PKCS#11 key the session pool (`session_pool_size`) bounds the useful count.
+
+```toml
+[signer]
+sign_threads = 8
+```
+
+Upstream's one measurement: one million ECDSA P-256 entries on one laptop took 47.2 s on one thread and 10.0 s on eight — single runs, software keys.
+
+### One Pass on Demand
+
+A running signer signs on demand through the admin API (`POST /api/admin/sign/{label}` or `/sign/all`; see [Admin API and RBAC](/deploy/admin-api/)). For a signing host that is not left running, `hoike sign --config PATH [--ca LABEL]` (0.4.0) runs one pass from the signer's configuration and exits: the same sources, epoch numbering and `incremental_signing` as a running signer, installed the way `hoike import` installs a bundle. The signer must therefore pin its own seal certificate, and a generation its own trust policy refuses is a failed pass that leaves the bundle directory and the state as they were. The command holds the state directory's writer lock, so it fails while `hoike serve` is running there, and it refuses a configuration with `signer.standby` or `[signer.lease]`. With `--delta-out FILE` it also writes the delta from the generation held before — see [Air-Gap Deployments](/deploy/air-gap/#carrying-only-what-changed).
 
 ### Signer Outage Budget
 
@@ -150,6 +190,8 @@ pin_env     = "HOIKE_HSM_PIN"
 [ca.signing_key]
 type = "demo"
 ```
+
+On a signer or combined node `hoike check` loads each CA's signing key, applies the `[crypto]` policy, checks that `responder_cert` certifies the key, loads the seal pair and the live-nonce signer, and prints a `Signing Material` section; a failure exits 1 with the message `hoike serve` would stop with. `hoike serve` runs the same preflight before its first pass. In 0.3.2 and earlier a file signing key was not loaded by the check. The check does not read the revocation source.
 
 ### Delegated Signing
 
@@ -217,7 +259,7 @@ The server never prompts for a PIN — set `pin_env` (or `pin`); only the one-sh
 
 ### Which binary can use an HSM
 
-PKCS#11 needs a binary built with the `pkcs11` feature that can also load a shared library at run time. For the 0.3.0 release that means:
+PKCS#11 needs a binary built with the `pkcs11` feature that can also load a shared library at run time. For the release artifacts that means (the table records what was run against the 0.3.0 artifacts):
 
 | You have | PKCS#11 signing |
 |---|---|
@@ -265,9 +307,9 @@ renew_before_days = 7
 rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh"
 ```
 
-The signer checks the responder certificate once before startup and again before every generation pass, so the cadence is `batch_interval`. When the certificate is within `renew_before_days` of expiry, hoike logs a warning and runs `rotation_command`. If the certificate is outside its validity window after that check, the pass is refused rather than producing responses nobody will trust — the epoch stops advancing and the outage budget starts to drain.
+The signer checks the responder certificate once before startup and again before every generation pass. A CA with a `[ca.key_rotation]` block and a `responder_cert` is also checked every `check_interval_hours` (default `1`) between passes. When the certificate is within `renew_before_days` of expiry, hoike logs a warning and runs `rotation_command`. If the certificate is outside its validity window after that check, the pass is refused rather than producing responses nobody will trust — the epoch stops advancing and the outage budget starts to drain.
 
-> `check_interval_hours` is accepted by the configuration parser and **does nothing** in 0.3.2 and earlier. It is fixed on `main`, not yet released. See [Key Rotation](/operate/key-rotation/).
+> In 0.3.2 and earlier `check_interval_hours` was parsed and ignored, so the cadence was `batch_interval`. `check_interval_hours = 0` is now a configuration error. See [Key Rotation](/operate/key-rotation/).
 
 ## CMS Seal
 
@@ -325,9 +367,30 @@ When `urgent_revocation = true` (the default), the signer polls the revocation s
 urgent_revocation = true   # default
 ```
 
-This is critical for high-security deployments where the standard batch interval creates an unacceptable revocation propagation delay. The off-cycle bundle is a full generation (delta production is not implemented) written to the same `<label>.ahu`; it reaches edges through whatever distribution you run, so your copy interval is part of your revocation latency.
+This is critical for high-security deployments where the standard batch interval creates an unacceptable revocation propagation delay. With `true` (or `"full"`, the same thing) the off-cycle bundle is a whole generation written to the same `<label>.ahu`; it reaches edges through whatever distribution you run, so your copy interval is part of your revocation latency. The poll interval can be changed with the `HOIKE_URGENT_POLL_SECS` environment variable; the source is read in full each time.
 
 Set `urgent_revocation = false` only if your revocation SLA is satisfied by the regular batch interval.
+
+### Delta Generations
+
+New in 0.4.0 and off by default. With `urgent_revocation = "delta"` the off-cycle pass signs **only the newly revoked certificates**, keeps every other response of the generation it holds, and writes the result twice: as an ordinary sealed full bundle at the next epoch (`<label>.ahu`) and as `<label>.delta.ahu`, the difference from the generation before.
+
+```toml
+[[ca]]
+urgent_revocation = "delta"   # true | "full" | false | "delta"
+```
+
+A node never serves a delta. A node that holds the previous generation rebuilds the signer's full bundle from it — byte for byte, or the attempt fails — and admits that bundle as it would any other, so there is no new trust rule, nothing to configure on an edge, and every node ends on the same manifest digest. A delta reaches a node by pull-on-announce, as a file in the bundle directory, or through `hoike import`; see [Edge Mode](/deploy/edge/#delta-files).
+
+Limits upstream states:
+
+- A delta applies only to the generation immediately before it. A node that holds anything else ignores it and needs the full bundle, which is always published alongside.
+- A delta generation **expires when the generation it was built on does**: its kept responses are not re-signed. It buys revocation latency, not validity, and the scheduled pass must still run.
+- The signer signs a whole generation instead when it holds no generation of its own to build on, when that one has under five minutes left, or when the responder certificate or algorithm changed.
+- Scheduled and on-demand passes are unchanged. A node on 0.3.2 applies no delta; it needs the full bundle delivered as before.
+- Tested between processes on one host; nothing here has run at scale or across hosts.
+
+The `signer_generation` audit event carries `form` (`full` or `delta`), `bundle_bytes` and `delta_bytes`. The [runbook](/operate/runbook/steady-state/#pulling-bundles-over-gossip) covers operating it.
 
 ## Completeness
 
@@ -342,9 +405,59 @@ The `completeness` field declares the signer's knowledge of the CA's revocation 
 completeness = "authoritative-complete"
 ```
 
+A node answers for a serial its bundle does not hold from the generation it is serving: a scope counts as `authoritative-complete` only when this setting **and** the admitted bundle's manifest both say so. A generation the signer downgraded to `partial` is treated as partial on every node that admits it. In 0.3.2 and earlier the configured value alone decided ([#59](https://github.com/czinda/hoike/issues/59)); see [Nonce Policies](/deploy/nonce-policies/).
+
 When set to `authoritative-complete`, a serial with no stored entry is provably never issued. On the live path, when the request carries a nonce, the signer signs a fresh RFC 6960 `certStatus: unknown` response for it on demand — a signed, checkable "never issued" answer. Keyless edges with `nonce_policy = "forward"` forward such requests to the scope's `forward_to` signer, which synthesizes the signed unknown. Downstream tooling can rely on this because the bundle's manifest asserts the population is complete, and the assertion is only stamped on a successful refresh.
 
 When set to `partial`, a serial with no entry in the bundle is answered with the unsigned `unauthorized` error at serve time: the signer cannot assert `unknown` for a serial it cannot see, and it will never fabricate a `good`. The signed unknown is exclusive to `authoritative-complete` scopes.
+
+## Standby Signers and Failover
+
+Everything in this section is new in 0.4.0, lives in the `[signer]` block (signer and combined nodes), and is off until configured. The procedures are in the runbook: [A standby signer](/operate/runbook/steady-state/#a-standby-signer), [Signer failover](/operate/runbook/steady-state/#signer-failover), [Signer lease](/operate/runbook/steady-state/#signer-lease) and [Chained generations](/operate/runbook/steady-state/#chained-generations). Settings are in the [Configuration Reference](/reference/configuration/).
+
+```toml
+[signer]
+standby           = true      # sign nothing until activated (default false)
+on_foreign_signer = "stall"   # or "alert" (default); "stall" needs gossip
+chain_generations = true      # default false; upgrade every edge first
+```
+
+### A Standby Signer
+
+`standby = true` starts a node that loads and checks all its signing material, follows the bundles delivered to its bundle directory, and signs nothing — not at startup, on schedule, on a new revocation or on demand — until an Administrator calls `POST /api/admin/signer/activate`. A standby needs a bundle to start from: install the active signer's current bundle with `hoike import` first, and keep delivering each generation to it (or let it pull, which a standby does and an active signer never does) so that its first epoch after activation is the right one.
+
+Activation is refused while another node has announced a generation the standby does not hold; `{"force": true}` overrides. `GET /api/admin/signer` reports the state, and `hoike check` prints the signer role. Set `standby = false` afterwards, or the next restart puts the node back in standby.
+
+Without a lease **there is no election**: proving the old signer is stopped is the operator's step. A signer that receives another node's generation announcement for a CA it signs, ahead of or forked from its own, writes the audit event `foreign_signer_seen` and counts it in `hoike_signer_foreign_generation_total{ca}`. `on_foreign_signer = "stall"` also stops it signing until it is activated again. Detection needs gossip between the two signers.
+
+### Signer Lease
+
+`[signer.lease]` lets several signer hosts for a CA all run as active signers; one row per CA in a shared PostgreSQL or MariaDB database decides which one signs, and failover needs no operator.
+
+```toml
+[signer.lease]
+backend     = "postgres"              # or "mariadb"; sqlite is refused
+dsn_env     = "HOIKE_LEASE_DSN"       # the NAME of the variable holding the DSN
+tls_ca      = "/etc/hoike/lease-ca.pem"
+holder      = "signer-1"              # unique per host; default: gossip.node_name
+ttl_secs    = 60                      # default 60; 15 to 3600
+margin_secs = 15                      # default 15; 1 to ttl_secs / 3
+```
+
+- The database hands out every epoch and clears every sealed bundle for publication, to the current holder only. A signer that was paused or partitioned past its lease **discards the bundle it signed** instead of publishing it, so one epoch has at most one published generation. Nothing changes on an edge, in the bundle format or in gossip.
+- A node without the lease behaves like a standby (`state: "no_lease"`) and signs a whole generation the moment it gains it. Deliver generations to every signer, as for a standby.
+- An unplanned takeover takes up to `ttl_secs` plus a renewal interval — 80 s with the defaults. `POST /api/admin/signer/release` (Administrator) hands the lease over on purpose.
+- **The lease database becomes a signing dependency.** While it is unreachable no signer signs; serving is unaffected, and the outage budget applies to the database too. It must not lose acknowledged writes on failover (synchronous replication), and its clock must not jump.
+- It needs a build with `--features mirror-postgres` or `mirror-mariadb`; a default build refuses to start with `[signer.lease]`. The DSN follows the SQL mirror's TLS rules ([Revocation Sources](/deploy/revocation-sources/#state-and-migration)).
+- A node with several CAs holds the lease for all of them or none.
+
+Upstream tested the lease with two signer processes against single PostgreSQL and MariaDB servers on one host: no clustered or managed database, no database failover and no real network partition.
+
+### Chained Generations
+
+With `chain_generations = true` each generation carries the digest of the manifest it follows, so an edge refuses a next-epoch generation built on a different predecessor. A full bundle further ahead is still admitted on its epoch and seal, so an edge that missed a pass is not locked out.
+
+**Upgrade every edge before switching it on.** Readers from 0.3.2 and earlier refuse every chained generation after one they missed, and stay that way until their state is restored.
 
 ## Full Signer Example
 
@@ -360,7 +473,8 @@ state_db   = "/var/lib/hoike/state"
 # as an edge, so it pins its own seal certificate.
 seal_signer_pins = ["/etc/hoike/keys/seal.crt"]
 
-# Optional: announce generations to the fleet view. Does not move bundles.
+# Optional: announce generations to the fleet view. Moves bundles only with
+# pull-on-announce (server.publish_bundles, gossip.advertise_bundle_url).
 [gossip]
 enabled      = true
 bind         = "0.0.0.0:7946"
@@ -398,12 +512,12 @@ path = "/etc/hoike/ocsp-signing.key"
 
 - **Key protection:** The signer is the only component that touches private keys. Run it on a hardened host with restricted network access. In high-security deployments, consider an air-gapped signer that exports bundles to removable media (see [Air-Gap Deployments](/deploy/air-gap/)).
 
-- **Monitoring:** Watch `hoike_signer_generation_duration_seconds` (histogram), `hoike_bundle_epoch` and `hoike_bundle_next_update_seconds` (gauges). Alert when `hoike_bundle_next_update_seconds` drops below a fraction of your outage budget, and when the epoch stops advancing. See [Monitoring and Alerting](/operate/monitoring/).
+- **Monitoring:** Watch `hoike_signer_generation_duration_seconds` (histogram), `hoike_signer_generation_failures_total{trigger}` (the `HoikeSignerPassFailing` alert), `hoike_signer_state{state}`, `hoike_bundle_epoch` and `hoike_bundle_next_update_seconds` (gauges). Alert when `hoike_bundle_next_update_seconds` drops below a fraction of your outage budget, and when the epoch stops advancing. See [Monitoring and Alerting](/operate/monitoring/).
 
 - **Bundle identity:** Every generation carries a UUIDv7 `bundle_id`, logged in the `signer_generation` audit event and shown by `ahu inspect`, `GET /api/admin/bundles` and the web UI. Quote it when correlating a signer pass with what an edge is serving.
 
 - **Backup:** The `state_db` directory contains the epoch high-water marks used for [anti-rollback protection](/operate/anti-rollback/), the committed bundle snapshots and — for a directory source — the SQL issuance mirror. Back up the whole directory as one unit and restore it as one unit, to the same path. Restoring marks older than what the fleet has already admitted is a rollback of your own signer; the [Operations Runbook](/operate/runbook/backup-and-restore/) has the procedure.
 
-- **One signer per CA:** Two signers producing for the same scope is a fork, and edges will reject one chain. There is no signer election or fencing; failover to a standby is a manual, deliberate act.
+- **One active signer per CA:** Two signers producing for the same scope is a fork, and edges will reject one chain. Without `[signer.lease]` there is no election or fencing: a second host runs as a standby and failover is a manual, deliberate act. With a lease the shared database decides which signer publishes. See [Standby Signers and Failover](#standby-signers-and-failover).
 
-- **Scaling:** The signer does not need horizontal scaling — bundle production is inherently serial per CA. For multiple CAs, configure multiple `[[ca]]` sections in a single signer (see [Multi-CA Routing](/deploy/multi-ca/)).
+- **Scaling:** The signer does not need horizontal scaling. A pass can sign on several threads (`sign_threads`) and can keep responses that are still good (`incremental_signing`). For multiple CAs, configure multiple `[[ca]]` sections in a single signer (see [Multi-CA Routing](/deploy/multi-ca/)).

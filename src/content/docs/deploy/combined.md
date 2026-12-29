@@ -65,9 +65,30 @@ Durations are integers in seconds; the configuration rejects unknown keys, so
 a typo fails at startup rather than being ignored. Initialize state once with
 `hoike init-state`, then start the service: a combined node produces its
 first generation at startup, so `hoike check` reports a missing bundle only
-until the first run. The shipped `hoike-combined.service` unit and its
+until the first run. `hoike check` also loads the signing material the way
+the first pass does and exits 1 on a failure, and `hoike serve` runs the same
+preflight before it signs anything. The shipped `hoike-combined.service` unit and its
 filesystem layout are described in
 [Deployment Packaging](/deploy/packaging/).
+
+## When the First Signing Pass Fails
+
+A combined node keeps serving when its first signing pass fails. It prints
+`Initial signer pass failed: …` and `Continuing in combined mode`, serves the
+generation it has on disk, and retries at the next `batch_interval`. So a
+revocation source that is unreachable or stale at restart no longer takes the
+responder down with a valid generation on disk.
+
+Two cases still stop the node: a combined node with no loadable generation
+exits, and unusable signing material stops it at the preflight. A
+`mode = "signer"` node still exits on a failed first pass.
+
+In 0.3.2 and earlier `hoike serve` in `combined` mode exited there. **A
+supervisor that relied on the exit to notice a failed first pass must watch
+`hoike_signer_generation_failures_total{trigger="startup"}` or the
+`signer_generation_failed` audit event instead**; the shipped
+`HoikeSignerPassFailing` alert fires on the metric. See
+[Release Notes](/project/release-notes/#040--2026-12-28).
 
 ## Same Code Paths
 
@@ -77,7 +98,7 @@ The signer task writes `bundle_dir/<label>.ahu` on its normal schedule, commits 
 
 ## Gossip in Combined Mode
 
-Gossip can be enabled in combined mode, but it is rarely useful. Since the signer and edge share a process, bundles are available immediately — there is no fleet to coordinate. If you plan to add standalone edge nodes later, you can enable gossip on the combined node so it acts as a seed and its generation announcements appear in the fleet view. Gossip does not move bundles; see [Gossip Configuration](/deploy/gossip/), which also covers the `identity_key` that the default `auth_mode = "required"` needs.
+Gossip can be enabled in combined mode, but it is rarely useful. Since the signer and edge share a process, bundles are available immediately — there is no fleet to coordinate. If you plan to add standalone edge nodes later, you can enable gossip on the combined node so it acts as a seed and its generation announcements appear in the fleet view. Gossip does not move bundles unless pull-on-announce is configured; see [Gossip Configuration](/deploy/gossip/), which also covers the `identity_key` that the default `auth_mode = "required"` needs.
 
 ## Live Nonce Signing
 
@@ -101,7 +122,17 @@ renew_before_days = 7
 rotation_command  = "/usr/local/bin/renew-ocsp-cert.sh"
 ```
 
-The certificate is checked before startup and before every generation pass, so the check cadence is `batch_interval`. See [Key Rotation](/operate/key-rotation/).
+The certificate is checked before startup and before every generation pass, and, with a `[ca.key_rotation]` block and a `responder_cert`, every `check_interval_hours` (default 1) between passes. See [Key Rotation](/operate/key-rotation/).
+
+## Health Probes and Standby
+
+Two 0.4.0 settings apply to a combined node as they do elsewhere, both off
+until configured. `server.health_listen` opens a plain-HTTP listener with
+`GET /healthz` and `GET /readyz`, so a load balancer can take a node with an
+expired bundle out of rotation — see [Edge Mode](/deploy/edge/#health-probes).
+The `[signer]` block (`standby`, `on_foreign_signer`, `chain_generations`,
+`sign_threads`, `[signer.lease]`) is read by combined nodes as well as
+signers — see [Signer Mode](/deploy/signer/#standby-signers-and-failover).
 
 ## Limitations
 
@@ -118,7 +149,7 @@ When you outgrow combined mode, the migration is straightforward:
 
 1. **Deploy edge nodes.** Install hoike with `mode = "edge"` on one or more edge servers, each with its own state directory and the signer's seal certificate in `seal_signer_pins`.
 
-2. **Set up bundle distribution.** Get `<label>.ahu` from the combined node's `bundle_dir` into each edge's `bundle_dir` — a shared read-only volume, `rsync`, an artifact store. hoike does not do this for you: gossip announces a new generation but nothing fetches it. Publish by atomic rename; each edge picks the file up on its next poll (15 seconds by default).
+2. **Set up bundle distribution.** Get `<label>.ahu` from the combined node's `bundle_dir` into each edge's `bundle_dir` — a shared read-only volume, `rsync`, an artifact store. By default hoike does not do this for you: gossip announces a new generation but nothing fetches it unless [pull-on-announce](/deploy/gossip/#pulling-bundles-over-gossip) is configured, and each edge's first bundle arrives by file or `hoike import` either way. Publish by atomic rename; each edge picks the file up on its next poll (15 seconds by default).
 
 3. **Verify edge serving.** Confirm that edge nodes are loading bundles and serving responses correctly.
 

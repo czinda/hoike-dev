@@ -3,7 +3,7 @@ title: Command-line help
 description: The --help output of every hoike and ahu command, captured from the released binaries.
 ---
 
-This page is generated. It is the `--help` output of the **0.3.2** release binaries
+This page is generated. It is the `--help` output of the **0.4.0** release binaries
 (`x86_64-unknown-linux-gnu`), captured by `scripts/release-facts.mjs`, so it cannot drift
 from what the release accepts. For explanation and examples see the
 [hoike CLI](/reference/hoike-cli/) and [ahu CLI](/reference/ahu-cli/) pages.
@@ -22,6 +22,7 @@ Commands:
   sign        Produce a signed ahu bundle from a revocation source
   query       Query a running OCSP responder with optional algorithm preference
   import      Install an authenticated bundle into a configured CA destination (offline; enclave/air-gap deployments)
+  audit       Work with the audit file written under `[audit] path`
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -62,6 +63,7 @@ Usage: hoike check [OPTIONS]
 
 Options:
       --config <CONFIG>  Config file path [default: hoike.toml]
+      --online           Also contact outside services: fetch each CRL configured by URL and verify it (nothing is written)
   -h, --help             Print help
 ```
 
@@ -70,13 +72,19 @@ Options:
 ```text
 Produce a signed ahu bundle from a revocation source
 
-Usage: hoike sign [OPTIONS] --ca <CA> --crl <CRL>
+Usage: hoike sign [OPTIONS]
 
 Options:
+      --config <PATH>
+          Run one signing pass from a signer's configuration and exit: the pass a running signer runs, with its sources, keys, epoch numbering and `incremental_signing`, installed in the node's state as an import is. For a signer that is not left running (an offline signing host). Every other option but --ca and --delta-out belongs to the form without a configuration
+      --delta-out <PATH>
+          With --config: also write the delta from the generation held before the pass to the one it produced, for carrying to a node that holds the earlier one. The pass replaces the file: one already there must be a delta, and after a pass that wrote no delta it is not there
       --ca <CA>
-          CA label
+          CA label (with --config: sign this CA only; default every CA that has a source)
       --crl <CRL>
           CRL file to ingest (DER or PEM)
+      --crl-url <CRL_URL>
+          Fetch the CRL from this URL instead of a file: http://, https://, or (built with dogtag-sync) an ldap:// or ldaps:// URL read anonymously over TLS (one fetch, 30 second limit, no cache)
   -o, --output <OUTPUT>
           Output bundle path [default: output.ahu]
       --issuer <ISSUER>
@@ -151,6 +159,37 @@ Options:
   -h, --help             Print help
 ```
 
+## hoike audit
+
+```text
+Work with the audit file written under `[audit] path`
+
+Usage: hoike audit <COMMAND>
+
+Commands:
+  verify  Check the chain through one or more audit files. Exits 1 if a record was changed or removed
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## hoike audit verify
+
+```text
+Check the chain through one or more audit files. Exits 1 if a record was changed or removed
+
+Usage: hoike audit verify [OPTIONS] <FILES>...
+
+Arguments:
+  <FILES>...  The files, oldest first (a rotated log: `audit.jsonl.1 audit.jsonl`)
+
+Options:
+      --expect-head <SEQ:DIGEST>  The sequence number and digest of the last record, as an earlier run printed them (`SEQ:DIGEST`), held somewhere the file's writers cannot reach. The files must contain that record
+      --checkpoint-key <FILE>     The public half of the node's `[audit] checkpoint_key` (PEM or DER, as `openssl pkey -pubout` writes it). Every checkpoint must be signed by it and there must be at least one. May be repeated, for a key that was replaced
+  -h, --help                      Print help
+```
+
 ## ahu
 
 ```text
@@ -163,6 +202,7 @@ Commands:
   verify   Authenticate a bundle against explicit trust, or check structure only
   extract  Extract a single response by CertID hex
   diff     Show differences between two generations
+  delta    Build the delta that carries one generation to a holder of the one before it. Needs no key: what the delta produces is the target bundle itself, under the seal it already has
   apply    Apply delta bundles to a base, producing a materialized full bundle
   help     Print this message or the help of the given subcommand(s)
 
@@ -231,6 +271,22 @@ Arguments:
 
 Options:
   -h, --help  Print help
+```
+
+## ahu delta
+
+```text
+Build the delta that carries one generation to a holder of the one before it. Needs no key: what the delta produces is the target bundle itself, under the seal it already has
+
+Usage: ahu delta --output <OUTPUT> <BASE> <TARGET>
+
+Arguments:
+  <BASE>    The generation the destination holds (a full bundle)
+  <TARGET>  The generation to carry there (a full bundle, later epoch)
+
+Options:
+  -o, --output <OUTPUT>  Output path for the delta
+  -h, --help             Print help
 ```
 
 ## ahu apply

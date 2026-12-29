@@ -13,7 +13,9 @@ Every OCSP request contains a **CertID** with three fields:
 - `issuerKeyHash` — hash of the issuing CA's public key
 - `serialNumber` — the certificate's serial number
 
-At startup, hoike builds an **issuerKeyHash multimap** from all configured `[[ca]]` sections. Each CA's public key is hashed (using the algorithms specified by `certid_compat`) and inserted into the map.
+hoike builds an **issuerKeyHash multimap** covering all configured `[[ca]]` sections. A CA is routed by the scopes in its admitted bundle's manifest: each scope carries the issuer hashes for one CertID hash algorithm (the signer writes one for each algorithm `certid_compat` selects), and they are inserted into the map.
+
+> **`issuer_name_hash` and `issuer_key_hash` under `[[ca]]` are refused since 0.4.0.** They were documented as explicit routing and were never read. `hoike check`, `hoike serve` and reload now stop on either, whatever its value: delete the lines. Routing itself is unchanged. To restrict which producer and seal signer may supply a scope, use `[[storage.seal_authorizations]]` ([Seal Trust Policy](/deploy/seal-trust/)). See [Release Notes](/project/release-notes/#040--2026-12-28).
 
 When a request arrives:
 
@@ -21,6 +23,8 @@ When a request arrives:
 2. Look up matching CA(s) in the multimap.
 3. Within the matched CA's ahu bundle, binary-search the sorted index for the `serialNumber`.
 4. Return the pre-signed response, or `unauthorized` if no match is found.
+
+The `hashAlgorithm` in a CertID is matched with or without its NULL parameter: both encodings find the same entry, for SHA-1 and SHA-224/256/384/512. In 0.3.2 and earlier a request in the other form missed the entry.
 
 ```text
 Request CertID
@@ -93,6 +97,25 @@ path = "/etc/hoike/keys/legacy-root.p8"         # RSA key, matching sig_alg
 ```
 
 The `label` field is a human-readable identifier used in logs and metrics, and it names the bundle file: each CA is served from exactly `bundle_dir/<label>.ahu` unless `bundle_file` overrides it. It must be unique across all `[[ca]]` sections. Each CA picks its own `sig_alg`, and the signing key's type must match it; one `[crypto]` policy applies to all of them. Keys and timing are all real configuration keys (see [Configuration Reference](/reference/configuration/)) — every table is parsed with `deny_unknown_fields`, so anything else fails to load.
+
+## Requests Naming Several Certificates
+
+A request routes on its first `CertID`. One `CertID` per request is the RFC 9919 profile and hoike's design: a pre-signed answer cannot cover several. `server.multi_certid` (0.4.0) decides what a request with more than one gets:
+
+| Value | Behaviour |
+|---|---|
+| `"first"` (default) | Answer for the first `CertID` and ignore the rest — what every earlier release did |
+| `"reject"` | Answer `malformedRequest` |
+
+Either way the request is counted in `hoike_requests_multi_certid_total{ca,handling}` and logged at most once every ten seconds; before 0.4.0 nothing recorded that a client did this. The setting is per server, not per CA.
+
+## Several CAs on One Signer
+
+Three 0.4.0 features interact with a multi-CA signer; all are off until configured (see [Signer Mode](/deploy/signer/)):
+
+- `incremental_signing` and `urgent_revocation = "delta"` are per-CA settings, so each `[[ca]]` chooses its own.
+- The `[signer]` block is per node. With `[signer.lease]`, a node with several CAs holds the lease for all of them or none.
+- `hoike sign --config PATH --ca LABEL` signs one pass for that CA and depends on no other.
 
 ## Re-keyed CAs
 

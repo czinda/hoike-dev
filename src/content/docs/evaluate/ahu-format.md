@@ -12,7 +12,20 @@ The normative specification is
 in the hoike repository. This page summarizes it; where the two disagree,
 the spec wins. The 0.1 wire profile is frozen as implemented, with
 independently generated golden vectors under `testdata/wire-profile-0.1/`
-in the repository (a minimal full bundle and a dual-algorithm bundle).
+in the repository: a minimal full bundle, a dual-algorithm bundle, three
+bundles sealed with RSA and ML-DSA keys, and, since 0.4.0, three delta
+vectors (`delta-base.ahu`, `delta-target.ahu`, `delta.ahu`).
+
+The delta vectors are a generation at epoch 1, the generation after it at
+epoch 2, and the delta that names its target between them. Of the base's
+three records one is kept, one replaced and one removed, and the target adds
+one. Applying the delta to the base gives the target, byte for byte. They
+are assembled independently of the reference writer and hold the
+implementation both ways: its reader must rebuild the target from the base
+and the delta, and its writer, given the base and the target, must produce
+the delta's manifest (bundle id apart), index and data. Vectors still to be
+supplied: multi-CA with divergent epochs, a delta chain without a named
+target, a rollback attempt, a fork attempt and a truncated data section.
 
 ## Container layout
 
@@ -105,6 +118,7 @@ be re-derived and digested reproducibly. Top-level fields:
 | `continuity` | map | `prev_manifest_digest`, `base_manifest_digest` (deltas), `chain_length` |
 | `shard` | map (optional) | Shard index, count, and sharding function |
 | `compression` | map (optional) | Algorithm (0 = none, 1 = zstd) and optional dictionary digest |
+| producer extensions | map (optional) | Text keys to values, advisory only (see [Manifest extensions](#manifest-extensions)) |
 
 Each `ca_scopes` entry carries the CertID hash algorithm,
 `issuerNameHash`, `issuerKeyHash`, the per-CA `epoch` (monotonic for
@@ -117,6 +131,30 @@ represented, while a partial scope describes coverage only.
 
 `window.next_update_min` lets a serving node decide at load time whether a
 bundle is already worthless, without walking every entry.
+
+#### Manifest extensions
+
+The manifest's producer extensions are a map from text keys to values.
+Every extension is advisory. hoike 0.4.0 writes three:
+
+| Extension | Value | Written |
+|---|---|---|
+| `ahu.source.newest-revocation` | unsigned int, Unix seconds | The latest revocation time among the bundle's entries, as the source reported it. Omitted for a bundle with no revoked entry. |
+| `ahu.delta.target-manifest` | byte string | In a delta that names its target: the target's manifest, exactly as it appears in the target bundle. |
+| `ahu.delta.target-seal` | byte string | In a delta that names its target: the target's seal, exactly as it appears in the target bundle. |
+
+A reader may use `ahu.source.newest-revocation` to measure how long a
+revocation took to arrive, and must not accept, refuse or order a bundle by
+it. hoike nodes export it as
+[`hoike_revocation_propagation_seconds`](/operate/monitoring/#how-long-a-revocation-takes-to-arrive).
+A bundle signed by 0.3.2 or earlier carries no such time.
+
+**Extensions are written in canonical order.** The extension keys are map
+keys like any other, so deterministic CBOR orders them: of the two delta
+keys, `ahu.delta.target-seal`, the shorter, is encoded first. Before 0.4.0 a
+manifest with two or more extensions was encoded in the order the producer
+added them. Only deltas that name their target carry two, and no release
+before 0.4.0 wrote one, so no released bundle is affected.
 
 ### Seal (CMS)
 
@@ -177,6 +215,17 @@ most 24 comparisons (ceil(log2(10^7))). A duplicate
 encounters one rejects the bundle, as it must for any non-ascending pair
 order.
 
+The entry key is taken over the `CertID` bytes exactly as the producer
+signed them, so it depends on how the digest `AlgorithmIdentifier` is
+encoded: with a NULL parameter (what hoike producers write) or with the
+parameter absent. Both encodings name the same certificate, and clients send
+either. When the key of a request's own bytes is not found, hoike readers
+since 0.4.0 look up the key of the other encoding before reporting a miss,
+for SHA-1 and the SHA-2 family only, and never for a parameter that is
+neither absent nor NULL. Readers up to 0.3.2 match the exact bytes only.
+This is a lookup behaviour, not a format change: a producer writes one key
+per `CertID`, and the stored response is served unmodified.
+
 #### Algorithm discriminators
 
 The `discriminator` field distinguishes signature-algorithm variants of
@@ -224,10 +273,15 @@ removed since its base. `bundle_type` is 1 and the manifest's continuity
 section carries `base_manifest_digest`, naming the manifest of the full
 bundle the delta applies against.
 
-> **Status.** hoike reads, diffs and applies delta bundles (`ahu diff`,
-> `ahu apply`, the admin apply route) but does not *generate* them: every
-> generation a hoike signer produces is a full bundle. The section below
-> describes the format.
+> **Status.** Since 0.4.0 hoike writes one kind of delta: a delta that
+> [names its target](#deltas-that-name-their-target), each from the
+> generation immediately before it. A signer writes one beside the full
+> bundle on an urgent pass with `urgent_revocation = "delta"`,
+> `hoike sign --config --delta-out` writes one for a pass, and
+> `ahu delta BASE TARGET -o OUT` builds one from any two generations without
+> a key. hoike writes no delta chains. 0.3.2 and earlier read, diff and
+> apply deltas (`ahu diff`, `ahu apply`, the admin apply route) and generate
+> none; a node on 0.3.2 applies no delta and needs the full bundle.
 
 ### Delta structure
 
@@ -247,20 +301,65 @@ Removal entries set the `TOMBSTONE` flag with a `data_length` of `0` to
 indicate that the entry should be deleted when applying the delta.
 `chain_length` counts generations since the last full bundle.
 
+### Deltas that name their target
+
+A producer that holds both the base and the full bundle a delta leads to,
+the *target*, may put the target's identity in the delta, in the two
+`ahu.delta.*` [manifest extensions](#manifest-extensions). Such a delta has
+`chain_length = 1`, and `base_manifest_digest` and `prev_manifest_digest`
+both name the base. Its `ca_scopes`, epoch and window are the target's.
+
+A reader holding the base **materializes** the target:
+
+1. Refuse unless the SHA-256 of the base's manifest equals
+   `base_manifest_digest`.
+2. Apply the delta's records to the base's (add, replace, remove), keeping
+   each record's flags.
+3. Build a full bundle from the result under the carried manifest, by the
+   container's layout rules: records in index order, payloads in that order,
+   a payload shared by `ALIAS` records written once.
+4. Refuse unless the manifest so built is byte-identical to the carried one.
+   This compares the index and data digests, the entry count and every other
+   field at once.
+5. Attach the carried seal. The output is the target bundle, byte for byte.
+
+The output is then admitted exactly as if it had arrived whole. The
+extensions are not trusted: a delta that names a manifest its records do not
+produce fails step 4, and one that names a manifest the reader's trust
+policy does not accept fails admission. The delta's own seal is not what the
+reader relies on, and a reader may ignore it. A producer that holds no seal
+key, one building the delta from two bundles it was handed, may leave it
+empty (`seal_length = 0`); such a delta is of use only to a reader that
+materializes the target.
+
+Because the target is one bundle with one manifest digest whichever way it
+reached a node, a fleet fed partly by deltas and partly by full bundles
+holds identical generations, and predecessor continuity works unchanged. A
+reader that does not hold the base does nothing with the delta and obtains a
+full bundle.
+
+A delta between two whole generations signed at different times is larger
+than the bundle, because they share no response. The saving needs
+`incremental_signing` or an urgent delta pass. How deltas reach a node is in
+[Gossip](/deploy/gossip/) and [Air-Gap](/deploy/air-gap/).
+
 ### Serving profile
 
 The format can represent deltas, compression, sharding, and tombstones --
 what a given responder will *serve* is a narrower profile, and the two
-must not be conflated. The reference responder (`hoike`) admits only
+must not be conflated. The reference responder (`hoike`) serves only
 **full, uncompressed bundles**: `bundle_type = 0`, no compression, no
 `TOMBSTONE` records, no base reference, `chain_length = 0`. Admission
 rejects every other profile before any durable state changes, and a valid
-CMS seal does not widen the profile -- an authenticated delta is
-inspectable but not installable.
+CMS seal does not widen the profile.
 
-Delta bundles are consumed offline: materialize them into a full,
-uncompressed bundle with `ahu apply` and install that. Materialization is
-not a history reset -- the output carries `prev_manifest_digest` naming
+Delta bundles are never served. Since 0.4.0 a delta that
+[names its target](#deltas-that-name-their-target) is turned back into the
+full bundle it stands for, and that bundle is admitted under these rules;
+in 0.3.2 and earlier an authenticated delta is inspectable but not
+installable. Any other delta is consumed offline: materialize it into a
+full, uncompressed bundle with `ahu apply` and install that. Materialization
+is not a history reset -- the output carries `prev_manifest_digest` naming
 its last input, so a resealed full output must still satisfy predecessor
 continuity against the actual destination.
 
@@ -279,9 +378,11 @@ When a serving node receives a new generation:
 
 ## Anti-rollback epoch chain
 
-Each generation's manifest contains a `prev_manifest_digest` -- the
-SHA-256 of the previous generation's manifest bytes. This creates a hash
-chain:
+A generation's manifest can contain a `prev_manifest_digest` -- the
+SHA-256 of the previous generation's manifest bytes. A hoike signer writes
+it on full generations when `signer.chain_generations = true` (0.4.0, off by
+default); a delta and `ahu apply` output always carry it. This creates a
+hash chain:
 
 ```mermaid
 graph LR
@@ -300,8 +401,18 @@ legitimate successor by checking:
    with a different manifest digest is a fork or rollback attempt and is
    rejected.
 2. `prev_manifest_digest(N+1) == SHA-256(manifest(N))` -- chain
-   continuity
+   continuity, when the field is present. A mismatch is a fork: the node
+   refuses the bundle and raises an alarm rather than choosing a branch.
 3. The seal on epoch N+1 is valid
+
+**A chained full bundle may skip generations, but not fork.** A full bundle
+whose epoch is more than one above the node's high-water mark names a
+predecessor the node never held, so the link cannot be checked and the
+bundle is admitted on its epoch and seal. A full bundle at exactly
+high-water + 1, and every delta, is held to the link. hoike readers through
+0.3.2 refuse the skipped case too, so a producer that chains its full
+generations requires 0.4.0 readers: see
+[Anti-Rollback Protection](/operate/anti-rollback/#chained-generations).
 
 This prevents an attacker from substituting an older bundle (rollback) or
 a bundle from a different signer lineage (fork). High-water marks must be

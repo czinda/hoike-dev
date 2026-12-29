@@ -66,6 +66,31 @@ Fork detection catches:
 
 Fork is always a critical security event requiring immediate investigation.
 
+## Chained Generations
+
+The same-epoch check catches two signers only when both of their bundles for one epoch reach the same edge. Since 0.4.0 a signer can also chain its generations:
+
+```toml
+[signer]
+chain_generations = true   # off by default
+```
+
+With this, every generation carries the digest of the manifest it follows (`ahu inspect` prints `prev_manifest_digest`). An edge then refuses a generation at the **next** epoch that was built on a different predecessor — the signature of two signers — in addition to the same-epoch check it always made. The refusal is a `fork`.
+
+**A chained full bundle may skip generations, but not fork.** The rule an edge applies to a full bundle that names a predecessor:
+
+| Incoming full bundle | Stored HWM | Result |
+|----------------------|-----------|--------|
+| Epoch HWM + 1, predecessor is the recorded generation | 41 | **Accepted** |
+| Epoch HWM + 1, predecessor is a different manifest | 41 | **Rejected** — fork |
+| Epoch more than one above the HWM (the edge missed a pass) | 41 | **Accepted** on its epoch and seal: the edge never held the predecessor, so the link cannot be checked |
+
+An edge that missed a pass is therefore not locked out. Every delta is still held to the link: a delta applies only to the generation it names as its base.
+
+**Upgrade every edge before switching this on.** Readers from 0.3.2 and earlier apply the link strictly: after one missed generation they refuse every later chained one with `reason="fork"`, and stay that way until their state is restored. The setting is off by default for that reason. In 0.3.2 and earlier only `ahu apply` output carried a link on a full bundle.
+
+The procedure is in the runbook under [Chained generations](/operate/runbook/steady-state/#chained-generations); the format rule is step 5 of [bundle admission](/evaluate/ahu-format/).
+
 ## Rejection Reasons
 
 Bundle load failures are categorized into six reasons, matching the `bundle_load_failed` audit event (see [Audit Logging](/operate/audit-logging/)):
@@ -73,7 +98,7 @@ Bundle load failures are categorized into six reasons, matching the `bundle_load
 | Reason | Condition | Severity |
 |--------|-----------|----------|
 | **rollback** | New epoch < stored high-water mark | **Critical** — possible replay attack |
-| **fork** | Same epoch, different manifest digest | **Critical** — duplicate signer or compromise |
+| **fork** | Same epoch, different manifest digest; or, for a [chained](#chained-generations) generation at the next epoch or a delta, a predecessor that is not the recorded generation | **Critical** — duplicate signer or compromise |
 | **bundle** | Malformed container, seal verification failure, or a seal from an unauthorized signer | **High** — corruption, tampering, or wrong trust policy |
 | **state** | The anti-rollback state store could not be read or persisted | **High** — recovery required |
 | **io** | Filesystem error | **High** — corruption or storage failure |
@@ -112,7 +137,7 @@ Operational consequences:
 
 - **Stop the previous writer before starting a new one** against the same state directory — including before running `hoike import`, which fails while a server holds the lock.
 - Read-only paths (`hoike check`, `ahu verify`) do not take the lock and can run alongside a writer.
-- This enforces the single-host writer rule. It is not distributed signer fencing — one active signer per CA across a fleet is still an operational invariant you must maintain.
+- This enforces the single-host writer rule. It is not distributed signer fencing. Across hosts, one active signer per CA is an invariant you maintain yourself, or, since 0.4.0, one a [signer lease](/operate/runbook/steady-state/#signer-lease) in a shared database maintains: the database clears each sealed bundle for publication to the current holder only, so one epoch has at most one published generation. The lease is tested with two signer processes against PostgreSQL and MariaDB on one host, with no clustered or managed database and no real partition.
 
 Back up and restore the state directory — marks, snapshots, and lock file — **as one unit**. Old binaries are not qualified to read the new snapshot state.
 
@@ -165,7 +190,7 @@ The warning threshold should be comfortably above `batch_interval` (default 3600
 
 ### Fork Detected
 
-1. **Identify the duplicate signer.** Check which hosts are running in signer mode for the affected CA.
+1. **Identify the duplicate signer.** Check which hosts are running in signer mode for the affected CA. Since 0.4.0, `GET /api/admin/signer` reports each signer's state, and a signer that hears another node's generation for a CA it signs writes the `foreign_signer_seen` audit event (alert `HoikeForeignSignerSeen`).
 2. **Shut down the unauthorized signer.** Only one signer should be authoritative per CA at any time.
 3. **Produce a new bundle** from the authoritative signer with the next epoch.
 4. **Audit the fork window.** Determine whether any responses from the forked lineage were served, and whether they differed in revocation status.

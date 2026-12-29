@@ -1,11 +1,12 @@
 ---
 title: "hoike CLI Reference"
-description: "The hoike binary is the main entry point for the OCSP responder. It provides six subcommands: serve, init-state, check, sign, import, and query."
+description: "The hoike binary is the main entry point for the OCSP responder. It provides seven subcommands: serve, init-state, check, sign, import, query, and audit."
 ---
 
 The `hoike` binary is the main entry point for the OCSP responder. It
-provides six subcommands: `serve`, `init-state`, `check`, `sign`, `import`,
-and `query`.
+provides seven subcommands: `serve`, `init-state`, `check`, `sign`, `import`,
+`query`, and `audit` (added in 0.4.0). The exact `--help` text of each is on
+[Command-line help](/reference/cli-help/).
 
 ## Global options
 
@@ -47,11 +48,35 @@ responses at memory-read speed with no cryptographic work at request time.
 
 In **signer** and **combined** mode it also runs the signer loop, producing
 a new generation every `batch_interval` and, with `urgent_revocation`,
-off-cycle when a new revocation is seen.
+off-cycle when a new revocation is seen. Before the first pass it runs the
+same signing-material preflight as `hoike check`.
+
+Since 0.4.0:
+
+- A **combined** node whose first signing pass fails keeps serving. It
+  prints `Initial signer pass failed: …` and `Continuing in combined mode`,
+  serves the generation it has, and retries at the next `batch_interval`.
+  0.3.2 and earlier exited there. A `signer` still exits, as does a combined
+  node with no loadable generation. A supervisor that relied on the exit to
+  notice a failed first pass must watch
+  `hoike_signer_generation_failures_total` or the
+  `signer_generation_failed` audit event instead.
+- With `signer.standby = true` the node loads and checks its signing
+  material, follows its bundle directory as an edge does, and signs nothing
+  until `POST /api/admin/signer/activate`. With `[signer.lease]` it signs
+  only while it holds the lease. See
+  [Configuration Reference](/reference/configuration/#signer).
+- With `[audit] path` the node opens the audit file after it takes the
+  state directory's lock, and does not start if it cannot open it.
+- With `server.health_listen` it serves `GET /healthz` and `GET /readyz` on
+  that listener.
 
 If gossip is enabled in the configuration, the server also starts a SWIM
 protocol listener for fleet membership and generation announcements.
-Gossip does not distribute bundles.
+Gossip carries no certificate status and no bundle. Since 0.4.0 a node with
+`[gossip.pull]` enabled fetches the bundle an announcement names over
+HTTP(S) and admits it as `hoike import` would; without it, bundles are
+delivered as files, as before.
 
 `serve` requires an initialized state directory (`hoike init-state`) and
 holds its exclusive writer lock for the life of the process. It refuses a
@@ -108,7 +133,7 @@ Validate configuration and authenticate bundles without starting the
 server or touching state.
 
 ```
-hoike check --config <PATH>
+hoike check --config <PATH> [--online]
 ```
 
 ### Options
@@ -116,6 +141,7 @@ hoike check --config <PATH>
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
 | `--config <PATH>` | No | `hoike.toml` | Path to the configuration file |
+| `--online` | No | false | Since 0.4.0. Also contact outside services: fetch each CRL configured by `url` and verify it, and print each CA's signer lease row. Nothing is written. |
 
 ### Description
 
@@ -123,7 +149,10 @@ A read-only pre-flight check. It never creates or changes state and does
 not take the writer lock, so it can run alongside a serving process.
 
 1. **Configuration** -- parses the TOML (unknown keys are errors) and
-   applies the same validation rules as `serve`.
+   applies the same validation rules as `serve`. Since 0.4.0 the `Mode:`
+   line says what the mode implies (`produces bundles: yes` or
+   `produces bundles: no, holds no signing key`), and an unrecognised
+   `server.mode` is an error here.
 2. **Build and transport** -- refuses a configuration this binary cannot
    honour: `admin_tls` or `metrics_tls` in a build without `tls`,
    `metrics_listen` in a build without `metrics`. These are reported under
@@ -141,6 +170,9 @@ not take the writer lock, so it can run alongside a serving process.
    fingerprint and each scope's epoch and completeness. A missing or
    rejected bundle is reported with the path that was looked for.
 
+Without `--online` the check contacts nothing outside the host. It does not
+read the revocation source.
+
 Since 0.3.2 two things are added. The bundle line names the seal
 algorithm, as in `Seal: authenticated (ecdsa-p256, signer SHA-256: …)`. And
 on a signer, each CA with a `seal_key` gets a seal-key check: the key is
@@ -155,6 +187,54 @@ also warns when `sig_alg` is ML-DSA and the seal key is classical.
     Signer SHA-256: …
     Policy:    cnsa-1.0 — allowed
     Self-test: seal made and verified against seal_cert
+    Status:    OK
+```
+
+Since 0.4.0 the check covers more of what the first signing pass and the
+new settings depend on. Each of these is printed only where it applies:
+
+- **Signing material** -- on a signer or combined node, each CA's signing
+  key (file, PKCS#11 or demo) is loaded the way the first pass loads it:
+  `[crypto]` policy is applied to `sig_alg` and `certid_compat`,
+  `responder_cert` is checked against the key, and the live-nonce signer is
+  loaded. A failure exits 1 with the message `hoike serve` would stop with.
+  0.3.2 and earlier did not load a file signing key here, so a policy
+  violation or a key that did not match `sig_alg` passed the check and
+  failed at the restart.
+- **Expiry check** -- for a CA with a `responder_cert`, how often the
+  certificate's expiry is checked, from `key_rotation.check_interval_hours`
+  and `batch_interval`.
+- **Signer role** -- whether the node starts active or as a standby
+  (`Start: STANDBY`), whether a second signer can be detected
+  (`on_foreign_signer`, or `NOT DETECTED` when gossip is off), whether
+  generations are chained, and the signing thread count.
+- **Signer lease** -- the backend, this node's holder name, the TTL and
+  margin, and the channel to the lease database. `--online` adds each CA's
+  row.
+- **CRL by URL** -- for a CRL source with `url`: the URL, TLS trust or
+  directory transport and bind, the limits, and the cached CRL's remaining
+  validity. Offline, a missing or expired cache is reported and is not a
+  failure. With `--online` the CRL is fetched and verified, and one that
+  cannot be fetched or does not verify is a failure.
+- **Audit** -- where audit records go, the public key checkpoints will be
+  signed with, and whether records also go to journald. `journal = true`
+  with no journald socket is a failure.
+- **Health** -- the `health_listen` address.
+- **Publish / Pull** -- whether bundles are served at `/.well-known/ahu/`
+  and under which announced URL, and which hosts announced generations are
+  fetched from. It warns when pull is on and no seal trust is configured,
+  because every pulled bundle would be refused.
+- **SQL mirror channel** -- the channel each PostgreSQL or MariaDB issuance
+  mirror would use, when run with the signer's environment.
+
+```text
+  ── Signing Material (enterprise-ca) ──
+    Policy:    …
+    sig_alg:   ecdsa-p256 — allowed
+    Key:       … — loaded (… provider)
+    CertID:    dual — allowed
+    Responder cert: certifies the signing key
+    Live nonce: off
     Status:    OK
 ```
 
@@ -176,15 +256,16 @@ hoike check --config /etc/hoike/hoike.toml
 
 ```text
   Config:    OK (/etc/hoike/hoike.toml)
-  Mode:      edge
+  Mode:      edge (produces bundles: no, holds no signing key)
   Listen:    0.0.0.0:2560
   Bundle:    /var/lib/hoike/bundles
 
   ── Transport / Trusted Channels (NIAP PPCA) ──
     None configured — the OCSP data plane on server.listen is the only channel, and it is plaintext by design (responses carry their own signatures and CMS seal).
+    Audit:     on the diagnostic stream only; no [audit] file, nothing to verify
 
   Bundle:    /var/lib/hoike/bundles/demo-ca.ahu
-    Seal: authenticated (signer SHA-256: 2cfea351262015a2f46c7cd27b07ef92a6d0024f854004945cd7554766ebec21)
+    Seal: authenticated (ecdsa-p256, signer SHA-256: 2cfea351262015a2f46c7cd27b07ef92a6d0024f854004945cd7554766ebec21)
     Scope: f84b96e80da5aad9ae56c006606c4c8f8bf5136104f89be54284549fe5f7094e epoch=1 completeness=Partial
     Scope: 475cf41faf5fe480fda9969f6b9a2fbc2bfb31b9 epoch=1 completeness=Partial
 
@@ -200,18 +281,29 @@ hoike check --config /etc/hoike/hoike.toml
 
 ## hoike sign
 
-Produce a signed ahu bundle from a CRL and optional good-serials list.
+Produce a signed ahu bundle. The command has two forms:
 
 ```
-hoike sign --ca <LABEL> --crl <FILE> [OPTIONS]
+hoike sign --ca <LABEL> (--crl <FILE> | --crl-url <URL>) [OPTIONS]
+hoike sign --config <PATH> [--ca <LABEL>] [--delta-out <FILE>]
 ```
+
+The first form builds one bundle from a CRL and an optional good-serials
+list, with everything given on the command line. The second form, added in
+0.4.0, runs one signing pass from a signer's configuration and exits; see
+[One pass from a configuration](#one-pass-from-a-configuration---config).
+The two cannot be combined: with `--config`, only `--ca` and `--delta-out`
+are accepted.
 
 ### Options
+
+The options of the form without a configuration:
 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
 | `--ca <LABEL>` | Yes | -- | CA scope label for the bundle |
-| `--crl <FILE>` | Yes | -- | Path to the CRL file (PEM or DER) |
+| `--crl <FILE>` | † | -- | Path to the CRL file (PEM or DER). Mutually exclusive with `--crl-url`. |
+| `--crl-url <URL>` | † | -- | Since 0.4.0. Fetch the CRL from this URL instead of a file: `http://`, `https://`, or (in a build with `dogtag-sync`) an `ldap://` or `ldaps://` URL read anonymously over TLS. One fetch, 30-second limit, no cache. |
 | `--issuer <FILE>` | Yes | -- | Issuer certificate (PEM or DER) for CertID computation. CRL sources require independent issuer authorization: the CRL signature must verify under this certificate |
 | `--signing-key <FILE>` | * | -- | PKCS#8 PEM/DER signing key. Mutually exclusive with `--demo-key`. |
 | `--demo-key` | * | false | Use an ephemeral key (testing only). Mutually exclusive with `--signing-key`. |
@@ -219,7 +311,7 @@ hoike sign --ca <LABEL> --crl <FILE> [OPTIONS]
 | `--sig-alg <ALG>` | No | `ecdsa-p256` | Signature algorithm (see below) |
 | `--certid-compat <MODE>` | No | `dual` | CertID hash compatibility mode (see below) |
 | `--epoch <N>` | No | `1` | Epoch number for anti-rollback |
-| `--good-serials <FILE>` | No | -- | File of hex serial numbers to mark as good |
+| `--good-serials <FILE>` | No | -- | File of hex serial numbers to mark as good, one per line. See [Good-serials file format](#good-serials-file-format). |
 | `--issuer-name-b64 <B64>` | No | derived from `--issuer` | Base64-encoded DER issuer name for correct CertID hashes |
 | `--issuer-key-b64 <B64>` | No | derived from `--issuer` | Base64-encoded issuer public key bytes |
 | `--seal-key <FILE>` | No | -- | PKCS#8 PEM/DER seal key (ECDSA P-256; since 0.3.2 also ML-DSA or RSA), paired with `--seal-cert` or omitted entirely. Required for production signing keys; must be distinct from the signing key |
@@ -229,6 +321,7 @@ hoike sign --ca <LABEL> --crl <FILE> [OPTIONS]
 | `--pq-signing-key <FILE>` | No | -- | PKCS#8 PEM/DER PQ signing key file (required with `--dual-alg`) |
 
 \* One of `--signing-key` or `--demo-key` is required. hoike refuses to sign without an explicit key source.
+† One of `--crl` or `--crl-url` is required.
 
 The seal key and seal certificate are a paired choice: exactly one of the
 two is an error, and reusing the OCSP signing key as the seal key is
@@ -236,6 +329,52 @@ rejected (the ECDSA signer proves separation by signing a
 domain-separated message verified under the seal public key). Production
 signing keys (file or PKCS#11) require a complete seal pair; `--demo-key`
 generates a distinct ephemeral seal pair instead.
+
+### One pass from a configuration (`--config`)
+
+Since 0.4.0.
+
+| Flag | Required | Default | Description |
+|------|----------|---------|-------------|
+| `--config <PATH>` | Yes | -- | A signer or combined configuration. Runs the pass a running signer runs and exits. |
+| `--ca <LABEL>` | No | every CA that has a source | Sign this CA only. It then depends on no other CA. |
+| `--delta-out <FILE>` | No | -- | Also write the delta from the generation held before the pass to the one it produced. Needs exactly one CA: name it with `--ca` when more than one has a source. |
+
+The pass takes its sources, keys and settings from the configuration and
+numbers the generation from the state directory, as a running signer does.
+`incremental_signing` applies as it does there. It is for a signing host
+that is not left running.
+
+- The generation is installed the way `hoike import` installs a bundle,
+  authenticated against the node's own trust policy. The signer must
+  therefore pin its own seal certificate, and a generation the node refuses
+  is a failed pass that leaves the bundle directory and the state as they
+  were.
+- The command holds the state directory's writer lock, so it fails while
+  `hoike serve` is running there.
+- It refuses a configuration whose `server.mode` does not sign, and one
+  with `signer.standby` or `[signer.lease]`: only a running node can take
+  its turn that way.
+- With `[audit]`, the pass is recorded in the audit file
+  (`audit_log_opened` with `command = "sign"`, then `signer_generation`
+  with `trigger = "command"`), and a checkpoint is signed if there is a
+  key. A pass that cannot open the audit file does not sign.
+- The pass **replaces** the file `--delta-out` names. It does not start if
+  something other than a delta is there, or if the path is the CA's bundle.
+  It removes the file as soon as it holds the state directory, so afterwards
+  the file is that pass's delta or it is not there.
+
+Together with [`ahu delta`](/reference/ahu-cli/#ahu-delta) this carries a
+later generation to an air-gapped edge as only what changed. A delta between
+two whole generations is larger than the bundle: the saving needs
+`incremental_signing` and passes less than half a response's validity apart.
+See [Air-Gap Deployments](/deploy/air-gap/).
+
+```sh
+hoike sign --config /etc/hoike/hoike.toml \
+  --ca enterprise-issuing-01 \
+  --delta-out /srv/transfer/enterprise-issuing-01.delta.ahu
+```
 
 ### Signature algorithms (`--sig-alg`)
 
@@ -275,6 +414,9 @@ A plain text file with one hex-encoded serial number per line:
 01B7C0
 ```
 
+A serial is read as a number, so `0A`, `000A`, `0x0a` and `00:0a` are one
+serial and one entry.
+
 Certificates listed here are marked as **good** in the OCSP responses.
 Certificates found in the CRL are marked as **revoked**. Certificates in
 neither list produce no bundle entry; serving nodes answer them per their
@@ -286,19 +428,20 @@ answers `unauthorized` for every valid certificate. There is no
 configuration-file equivalent: `--good-serials` exists only on this
 command.
 
-> **Known issue.** If a serial is on the CRL and also in this file, the
-> revocation wins -- as long as the two are byte-identical. A revoked
-> serial repeated here with different zero-padding (`0A` vs `000A`) is
-> emitted as a second entry for the same CertID: `hoike sign` exits 0 and
-> the bundle is then rejected at load with `duplicate entry key`. Use the
-> CA's own hex form, and run `hoike check` against the bundle before it
-> leaves the signer.
->
-> **Fixed on `main`, not yet released.** There a serial is read as a number,
-> so `0A`, `000A`, `0x0a` and `00:0a` are one entry, signed as revoked, and
-> `hoike sign` prints how many good serials were already revoked. A line
-> that is not a hexadecimal serial of at most 20 octets is an error naming
-> the file and line; 0.3.2 and earlier skip it with a warning.
+If a serial is on the CRL and also in this file, the revocation wins
+however the two are written: the certificate is signed once, as revoked,
+and `hoike sign` prints how many serials in the file were already revoked.
+
+A line that is not a hexadecimal serial of at most 20 octets stops
+`hoike sign` with the file and line number, and nothing is written.
+
+> **Upgrading from 0.3.2 or earlier.** Those releases skipped an unreadable
+> line with a warning, which left that certificate answering
+> `unauthorized`; a script that relied on the skip now fails. They also
+> compared serials byte for byte, so a revoked serial repeated here with
+> different zero-padding (`0A` vs `000A`) produced a bundle with a
+> duplicate entry key that readers refused at load. See
+> [Release Notes](/project/release-notes/#040--2026-12-28).
 
 ### Epoch numbering
 
@@ -310,8 +453,8 @@ identical generation, such as a restart replay).
 `hoike sign` is offline: it reads no serving state and writes none. There
 is no auto-increment -- `--epoch` defaults to `1`, and the operator
 supplies the next epoch for the CA explicitly when producing successive
-generations. (A signer running under `hoike serve` derives the next epoch
-itself.)
+generations. (A signer running under `hoike serve`, and a pass run with
+`hoike sign --config`, derive the next epoch from the state directory.)
 
 ### Bundle identity
 
@@ -350,7 +493,8 @@ hoike sign \
 ## hoike import
 
 Install a bundle from a file, offline. This is the installation path for
-air-gap and enclave deployments.
+air-gap and enclave deployments. Since 0.4.0 the file may also be a delta
+that names the bundle it produces (`<label>.delta.ahu`).
 
 ```
 hoike import --bundle <PATH> --ca <LABEL> --config <PATH>
@@ -360,7 +504,7 @@ hoike import --bundle <PATH> --ca <LABEL> --config <PATH>
 
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
-| `--bundle <PATH>` | Yes | -- | Path to the ahu bundle file to install |
+| `--bundle <PATH>` | Yes | -- | Path to the ahu bundle file to install: a full bundle or, since 0.4.0, a delta from the generation this node holds |
 | `--ca <LABEL>` | Yes | -- | Configured CA label whose destination to install into |
 | `--config <PATH>` | No | `hoike.toml` | Path to the configuration file (determines the CA destination and state directory) |
 
@@ -380,6 +524,15 @@ writer lock for the full installation, so it fails promptly while a server
 holds the same lock -- stop the writer process first. There is no
 `--force`; recovery means restoring the state marks and snapshots
 together.
+
+Given a delta, the import rebuilds the full bundle from the delta and the
+generation the node holds -- byte for byte the bundle the signer wrote, or
+the attempt fails -- and admits that bundle through the same four steps.
+A delta applies only to the generation immediately before it: if the node
+does not hold the delta's base, `hoike import` says so and exits non-zero,
+and the node needs the full bundle. `hoike import` does not write the
+`[audit]` file; its `bundle_install` records are in the command's own log
+output only.
 
 ### Example
 
@@ -479,4 +632,89 @@ Sending OCSP request to http://localhost:2560
   Responses:   2
     [0] Status: GOOD
     [1] Status: GOOD
+```
+
+---
+
+## hoike audit
+
+Work with the audit file written under `[audit] path`. Added in 0.4.0. It
+has one subcommand, `verify`.
+
+```
+hoike audit verify <FILES>... [--expect-head <SEQ:DIGEST>] [--checkpoint-key <FILE>]...
+```
+
+### Arguments
+
+| Argument | Description |
+|----------|-------------|
+| `<FILES>...` | One or more audit files, oldest first (a rotated log: `audit.jsonl.1 audit.jsonl`) |
+
+### Options
+
+| Flag | Required | Default | Description |
+|------|----------|---------|-------------|
+| `--expect-head <SEQ:DIGEST>` | No | -- | The sequence number and digest of the last record, as an earlier run printed them on its `head:` line, held somewhere the file's writers cannot reach. The files must contain that record. |
+| `--checkpoint-key <FILE>` | No | -- | The public half of the node's `[audit] checkpoint_key` (PEM or DER, as `openssl pkey -pubout` writes it). Every checkpoint must be signed by it and there must be at least one. May be repeated, for a key that was replaced. |
+
+### Description
+
+With `[audit] path` set, a node appends every audit event to a file as one
+JSON record per line. Each record carries a sequence number (`seq`) and the
+SHA-256 of the line before (`prev`), and the chain continues across restarts
+and across rotation by rename. `hoike audit verify` reads the files, needs
+no configuration and no running server, and reports the file and line after
+any record that was changed, removed or inserted.
+
+```sh
+hoike audit verify /var/log/hoike/audit.jsonl
+```
+
+```text
+records:  1841 (sequence 1 to 1841)
+head:     1841:5b0e…c41a
+result:   the chain holds
+```
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | The chain holds, and every check that was asked for passed |
+| 1 | One or more faults: a broken chain, an `--expect-head` record that is not in the files, or `--checkpoint-key` given and no checkpoint signed by it |
+| 2 | A file or checkpoint key could not be read, or `--expect-head` is not `SEQ:DIGEST` |
+
+What each option adds:
+
+- **The chain alone does not protect the end of the file.** Someone who can
+  write the file can cut records off the end, or write the whole file again
+  with a new chain, and a plain `verify` passes it. Copy the `head:` line
+  off the host on a schedule and check a later capture with
+  `--expect-head`; that fails if the record, exactly as it was, is no
+  longer in the file.
+- With `--checkpoint-key`, every `audit_checkpoint` record must be signed
+  by the given key. The output gains a `signed:` line saying how far the
+  signatures reach: records after the last checkpoint are not signed for,
+  and a file cut back to an earlier checkpoint still verifies. Without the
+  option, checkpoints are counted and not judged.
+- A newer file given without the older one verifies with a note that it
+  starts mid-chain; records before its first sequence number were not
+  checked.
+
+The checkpoint key is a file the node reads: someone who can run as the
+service account, or as root, can read it and sign a rewritten file. Rotate
+the audit file by rename (logrotate `create`); `copytruncate` breaks the
+chain. See [Audit Logging](/operate/audit-logging/) and the
+[`[audit]` settings](/reference/configuration/#audit).
+
+### Example
+
+```sh
+# A rotated set, oldest first
+hoike audit verify /var/log/hoike/audit.jsonl.1 /var/log/hoike/audit.jsonl
+
+# Against a head kept off the host
+hoike audit verify --expect-head 1841:5b0e…c41a /var/log/hoike/audit.jsonl
+
+# Requiring signed checkpoints
+hoike audit verify --checkpoint-key audit-checkpoint.pub.pem /var/log/hoike/audit.jsonl
 ```

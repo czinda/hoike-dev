@@ -13,22 +13,47 @@ Status words on this page describe *implementation*, never production
 qualification or any certification. [Delivery Status](/project/delivery-status/)
 separates what is built from what is qualified.
 
-## Unreleased
+## On `main` since 0.4.0
 
-On `main` since 2026-12-18, in no release yet
-([czinda/hoike#69](https://github.com/czinda/hoike/pull/69),
-[czinda/hoike#72](https://github.com/czinda/hoike/pull/72)). This section
-describes a build of `main`. 0.3.2 and earlier behave as their own sections
-say, and the artifacts and Rust API pages on this site are still 0.3.2.
+Merged after the `v0.4.0` tag, in no release yet. 0.4.0 does not have it.
 
-The four defects that 0.3.2 carried forward are fixed, and a combined node no
-longer stops answering OCSP because its first signing pass failed.
+- **The seal key on a PKCS#11 token**
+  ([czinda/hoike#91](https://github.com/czinda/hoike/pull/91)).
+  `[ca.seal_signing_key]` with `type = "pkcs11"` replaces the `seal_key`
+  file, so a signer needs no private key on disk. It requires `seal_cert`
+  and cannot be combined with `seal_key`. ECDSA P-256, RSA and ML-DSA as far
+  as the token offers them, with no fallback when the token is unavailable.
+  Tested against SoftHSM2 and Kryoptic, not a vendor HSM. In 0.4.0 the seal
+  key is a file.
 
-Four defects found after 0.3.2 in the serving path are fixed as well. Two of
-them could produce a wrong answer: a node could sign `unknown` for a serial
-from a generation that no longer supported that claim, and a request whose
-CertID left out the digest algorithm's NULL parameter missed the entry it
-named. 0.3.2 and earlier have both.
+## 0.4.0 — 2026-12-28
+
+Released as tag `v0.4.0`: four archives and `ghcr.io/czinda/hoike:0.4.0`.
+See [Release Artifacts](/project/release-artifacts/).
+
+Running more than one signer, moving only what changed, and seeing what a
+fleet holds. A signer can stand by, or share a lease that fails over on its
+own. A signing pass can keep the responses that are still good, and an
+urgent revocation can travel as a delta. Bundles can be pulled over gossip.
+A CRL source can be a URL or a directory entry. Nodes gain health probes, a
+chained audit file that can be verified, and metrics for how far behind each
+node is and how long a revocation took to arrive.
+
+**Every new feature is off until it is configured.** With the new settings
+off, a 0.4.0 signer writes bundles that 0.3.2 edges read as before.
+
+The defects found since 0.3.2 are fixed. Two could produce a wrong answer on
+0.3.2: a node could sign `unknown` for a serial from a generation that no longer
+supported that claim, and a request whose CertID left out the digest
+algorithm's NULL parameter missed the entry it named. One is a security fix
+that affects every earlier release with metrics on; see
+[Security](#security).
+
+628 tests pass on default features and 709 with
+`tls,metrics,pkcs11,dogtag-sync`, none failed and none ignored. The signer
+lease, pull-on-announce and delta generations are tested between processes on
+one host. None has run across hosts or at scale, and no vendor HSM is
+exercised by these tests.
 
 ### Check before upgrading
 
@@ -62,7 +87,147 @@ One change removes a signal a supervisor may rely on:
   at restart took OCSP down with a valid bundle on disk. A `signer` still
   exits. A combined node with no loadable generation still exits. Signing
   material the node cannot use still stops both modes, before the first
-  pass. **Watch the new metric or the audit event in place of the exit.**
+  pass. **Watch `hoike_signer_generation_failures_total` or the `signer_generation_failed` audit event in place of the exit.**
+
+Two more things to plan for:
+
+- **A signer with a `dogtag-sync` source re-reads the whole directory on its
+  first sync after the upgrade.** The set of attributes read changed. The
+  re-read replaces the revocation times and reasons that earlier releases
+  stored wrongly. Plan for one full read for each CA.
+- **Upgrade every edge before switching on `chain_generations`.** An edge on
+  0.3.2 or earlier refuses every chained generation after one it missed. An
+  edge on 0.3.2 also applies no delta and pulls no bundle, so it needs each
+  full bundle delivered as a file.
+
+Backing out: a 0.3.2 binary rejects a configuration that contains any of the
+new settings, so remove them first.
+[Upgrading a deployment](/operate/runbook/upgrade/) has the whole
+"0.3.2 → 0.4.0 and back" procedure.
+
+### Security
+
+- **A metric label no longer takes its value from requests.**
+  `hoike_certid_hash_alg_total{alg}` was the CertID digest's OID exactly as
+  a request carried it, including for requests answered `unauthorized`,
+  which anyone who reaches the responder can send. Every distinct OID became
+  a time series the node held until it restarted, so a client sending
+  CertIDs under made-up OIDs could grow a node's memory without limit. The
+  released binaries and image of 0.3.0, 0.3.1 and 0.3.2 are affected, since
+  they are built with metrics. The label is now one of six values: the five
+  SHA OIDs as before, and `other`. **This is the reason to upgrade an edge
+  that is reachable by untrusted clients.**
+- **The image scan accepts one unfixed finding until 2027-01-17**:
+  CVE-2026-146838 in the base image's `libc6` (glibc, CP1255 character set),
+  for which Debian 13 has no fixed package as of 2026-12-18. hoike does not
+  convert text in CP1255. Every other HIGH or CRITICAL finding still fails
+  the scan.
+
+### More than one signer
+
+- **A standby signer and a written failover**
+  ([#20](https://github.com/czinda/hoike/issues/20)). `[signer] standby =
+  true` starts a node that loads and checks all its signing material,
+  follows the bundles delivered to it, and signs nothing until an
+  Administrator calls `POST /api/admin/signer/activate`. A signer that hears
+  another node announce a generation for a CA it signs records
+  `foreign_signer_seen`, and with `on_foreign_signer = "stall"` stops
+  signing. Proving the old signer is stopped is still the operator's step.
+- **A signer lease: automatic failover**
+  ([#20](https://github.com/czinda/hoike/issues/20)). `[signer.lease]` lets
+  several signer hosts run as active signers, with one row for each CA in a
+  shared PostgreSQL or MariaDB database deciding which one signs. A signer
+  that was paused or partitioned past its lease discards the bundle it
+  signed instead of publishing it. An unplanned takeover takes up to
+  `ttl_secs` plus a renewal interval, 80 seconds by default. **The lease
+  database becomes a signing dependency**: while it is unreachable no signer
+  signs.
+- **Chained generations** (`signer.chain_generations`). Each generation
+  names the manifest it follows, so an edge refuses a next-epoch generation
+  built on a different predecessor. A full bundle further ahead is still
+  admitted, so an edge that missed a pass is not locked out.
+
+[Signer Configuration](/deploy/signer/) and
+[Steady state and alerts](/operate/runbook/steady-state/) have the settings
+and the failover procedure.
+
+### Moving only what changed
+
+- **Incremental signing** (`incremental_signing = true` on a `[[ca]]`). A
+  scheduled pass keeps a certificate's responses when they still state the
+  source's status and have half their validity left, signs the rest, and
+  publishes a whole bundle. Needs `batch_interval` under half of
+  `validity_secs`.
+- **Delta generations for urgent revocation** (`urgent_revocation =
+  "delta"`, [#17](https://github.com/czinda/hoike/issues/17)). The off-cycle
+  pass signs only the newly revoked certificates and writes the result as a
+  full bundle and as `<label>.delta.ahu`. A node never serves a delta: it
+  rebuilds the signer's full bundle from the delta and the generation it
+  holds, byte for byte or not at all, and admits that bundle as any other.
+- **A delta by hand, for the air gap.** `hoike sign --config PATH
+  --delta-out FILE` runs one signing pass and writes the delta from the
+  generation held before. `ahu delta BASE TARGET -o OUT` builds one between
+  any two full bundles, with no key. A delta between two whole generations
+  is larger than the bundle; the saving needs `incremental_signing`.
+- **Bundles over gossip: pull-on-announce**
+  ([#21](https://github.com/czinda/hoike/issues/21)).
+  `server.publish_bundles` serves the bundles a node holds on the OCSP
+  listener, and `[gossip.pull]` makes a node fetch an announced generation
+  newer than its own and install it with the admission `hoike import`
+  performs. A node's first bundle still arrives by file. Tested over
+  `http://` between processes on one host; the TLS fetch and a real network
+  are not.
+- **`[signer] sign_threads`** signs a pass on several threads. The bundle
+  does not depend on the count. One million ECDSA P-256 entries on one
+  laptop took 47.2 s on one thread and 10.0 s on eight, in single runs.
+
+### Revocation sources
+
+- **A CRL source can be a URL.** `[ca.source] type = "crl"` takes `url` in
+  place of `path`. The signer fetches the CRL with conditional requests,
+  caches the last accepted one, and signs from the cache while the CRL host
+  is down, until the CRL's `nextUpdate`. A fetched CRL that does not verify,
+  or is older than the cached one, is refused. Tested against a test HTTP
+  server only.
+- **A CRL from a directory**
+  ([#76](https://github.com/czinda/hoike/issues/76)). The `url` may be
+  `ldap://` or `ldaps://` in builds with `dogtag-sync`. StartTLS is the
+  default on `ldap://` and a bind never goes over cleartext. Run against
+  389 DS in CI.
+- **TLS for the PostgreSQL and MariaDB issuance mirrors.**
+  `sslmode=verify-full` and `ssl-mode=VERIFY_IDENTITY` verify the server
+  against the CA named by `mirror_tls_ca`. The MariaDB client also accepts a
+  certificate from a public web CA; PostgreSQL trusts only `mirror_tls_ca`.
+  `sslmode=require` and `ssl-mode=REQUIRED` are refused, because they
+  encrypt without authenticating the server.
+
+### Seeing what a fleet holds
+
+- **Health probes** ([#53](https://github.com/czinda/hoike/issues/53)).
+  `server.health_listen` opens a listener with `GET /healthz` and `GET
+  /readyz`. `/readyz` answers 200 only when every configured CA has a bundle
+  loaded and the clock is inside its validity window, so a load balancer can
+  take a node with an expired bundle out of rotation. It does not say the
+  bundle is the newest one.
+- **Fleet freshness from one node.** `hoike_fleet_node_epochs_behind` and
+  `hoike_fleet_node_last_heard_seconds` say how far behind each other node
+  is and when it last said so. Every gossip node now announces what it
+  holds.
+- **How long a revocation took to arrive**:
+  `hoike_revocation_propagation_seconds`. The clock starts at the CA's
+  revocation time. No alert rule ships for it.
+- **A chained audit file and `hoike audit verify`**
+  ([#75](https://github.com/czinda/hoike/issues/75)). `[audit] path` keeps a
+  copy of every audit event in a file where each record carries the SHA-256
+  of the one before. `hoike audit verify` reports any record that was
+  changed, removed or inserted. With `checkpoint_key` the node signs
+  checkpoints, and with `journal = true` it hands each record to journald
+  to be forwarded off the host. The checkpoint key is a file key: it does
+  not hold against the service account or root.
+- **Audit events that were missing**: login, failed login, logout, an
+  operator's reload and key rotation now write one.
+- **Thirteen more alert rules**, 30 in all.
+  [Monitoring and Alerting](/operate/monitoring/) lists them.
 
 ### Fixed
 
@@ -121,57 +286,62 @@ One change removes a signal a supervisor may rely on:
   `[ca.X.key_rotation]` block and a `responder_cert` is checked on that
   interval between signing passes, and `rotation_command` runs when it is
   due. `hoike check` prints the resulting cadence.
-
-### Added
-
-- **`hoike_signer_generation_failures_total{trigger}`** counts failed signing
-  passes by `startup`, `scheduled`, `urgent`, `on_demand` and
-  `on_demand_all`. Every trigger is exported at zero from startup.
-- **`HoikeSignerPassFailing`**, a warning in the shipped alert rules. It
-  fires on a failed pass in the last hour, and on a node that started on a
-  failed first pass until a later pass succeeds.
-- The `signer_generation_failed` audit event carries `trigger = "startup"`
-  for the pass at startup.
+- **Revocation times and reasons from Dogtag are read correctly.** `revokedOn`
+  was read as a count of milliseconds, which put every revocation in January
+  1970, and the reason was never read, so every revocation was served as
+  `unspecified`. Found by running the feeds against 389 DS 2.5 and 3.1,
+  along with four feed defects that lost changes or failed on directories
+  above the server's size limit.
+- **A retried import could leave a node that does not start**, and a newly
+  created state directory was not made durable. Found by killing `hoike
+  import` at every step and replaying what a power cut could leave.
+- **A second server started on a node by mistake no longer writes to the
+  audit file** of the first.
 
 ### Changed
 
+- **A node does less work for each request**
+  ([#31](https://github.com/czinda/hoike/issues/31)): about 2.0 µs of its
+  own time where it took 4.6 µs (ECDSA P-256) or 6.6 µs (ML-DSA-87), and 18
+  allocations where it made 62. Measured in process on one laptop. What it
+  sends is unchanged, octet for octet.
+- **The reload poll loads a bundle only when its file changed.** An idle
+  edge with a 343 MiB bundle used to move between 348 MiB and 1.6 GiB
+  resident, because every 15-second poll reloaded the unchanged bundle.
 - **A live `unknown` that cannot be signed is answered `internalError`**, not
   `unauthorized`. The `HoikeInternalErrors` alert covers it.
 - **`hoike_requests_total{status}` on a forwarding node** is `tryLater` or
   `internalError` when the node answered in the upstream's place. A
   dashboard that reads `forwarded` as "requests sent upstream" should read
-  `hoike_nonce_requests_total{outcome="forwarded"}`, which counts every
-  forward attempt.
-- `GET /api/admin/status` reports `configured_completeness` beside
+  `hoike_nonce_requests_total{outcome="forwarded"}`.
+- **`hoike_requests_total{status}` for a response that covers several
+  certificates** is `good`, `revoked` or `unknown`. Such responses were all
+  counted as `served`.
+- `GET /api/admin/bundles` reports `configured_completeness` beside
   `completeness` for each bundle. `completeness` is the value in force.
 - A signing pass runs `batch_interval` seconds after the previous one. With
   `urgent_revocation` on, 0.3.2 rounded that up to a multiple of the
   300-second urgent poll.
+- **`server.multi_certid`** decides what happens to a request with more than
+  one CertID: `"first"` (the default, as before) answers for the first,
+  `"reject"` answers `malformedRequest`. Both are now counted.
 
-### Also on `main`
+### Qualification
 
-- **Not described on this site yet**, from separate changes: a standby
-  signer with a written failover and optional chained generations, a CRL
-  source read from a URL, the `server.multi_certid` setting, and ML-DSA
-  verification by Bouncy Castle, Go and Python. The
-  [changelog](https://github.com/czinda/hoike/blob/main/CHANGELOG.md) is the
-  record until these pages catch up.
-- **TLS for the PostgreSQL and MariaDB issuance mirrors**, from a separate
-  change. `sslmode=verify-full` and `ssl-mode=VERIFY_IDENTITY` connect over
-  TLS and verify the server against the CA named by `mirror_tls_ca`. The
-  mirror pages of this site still describe 0.3.2, which refuses every
-  TLS-requesting DSN. The
-  [changelog](https://github.com/czinda/hoike/blob/main/CHANGELOG.md) has
-  the detail, including that the MariaDB client also trusts the public web
-  roots.
-- **The image scan accepts one unfixed finding until 2027-01-17**:
-  CVE-2026-146838 in the base image's `libc6`, for which Debian 13 has no
-  fixed package as of 2026-12-18. Every other HIGH or CRITICAL finding still
-  fails the scan.
+New evidence in this release, each with what it does not cover:
 
-At the second merge, 504 tests pass on default features and 575 with
-`tls,metrics,pkcs11,dogtag-sync`, the PKCS#11 tests against SoftHSM2 and
-Kryoptic.
+- **ML-DSA verified by three more implementations**: Bouncy Castle 1.87, the
+  Go 1.27 standard library and Python `cryptography` 51, at all three
+  levels. Not NSS, GnuTLS, a Dogtag ML-DSA CA or any client over HTTP.
+- **The 389 DS change feeds against a live directory**, 389 DS 2.5 and 3.1.
+  The records are written by the tests in Dogtag's form; no Dogtag CA has
+  been used.
+- **SQL mirrors over TLS** against PostgreSQL 14 and 17 and MariaDB 10.11
+  and 11.4. Managed and clustered databases are not tested.
+- **Crash and power-loss tests for the state directory**, under a strict
+  POSIX durability model. No run on a real block layer.
+
+[Delivery Status](/project/delivery-status/) has the table.
 
 ## 0.3.2 — 2026-12-17
 
@@ -304,8 +474,8 @@ interoperability matrix run in CI. The bundle format version is unchanged.
 
 ### Known issues carried forward
 
-Open against 0.3.1 and not fixed in 0.3.2. All four are fixed on `main` and
-ship in the next release; see [Unreleased](#unreleased).
+Open against 0.3.1 and not fixed in 0.3.2. All four are fixed in
+[0.4.0](#040--2026-12-28).
 
 - `hoike check` does not load file **signing** keys or apply `[crypto]`
   policy to them, so a file signing key that violates the policy shows at
@@ -422,12 +592,11 @@ artifacts.
   example with an ML-DSA key, which every release rejects.
 
 Two defects were found while checking this site against the binaries and were
-open at this release (both are fixed on `main` after 0.3.2; see
-[Unreleased](#unreleased)): an unrecognised `server.mode` is accepted and runs serving-only, so
+open at this release (both are fixed in [0.4.0](#040--2026-12-28)): an unrecognised `server.mode` is accepted and runs serving-only, so
 a typo of `signer` or `combined` silently disables signing; and on 0.3.1
 `hoike check` does not load file signing keys, so a key or `[crypto]` policy
 problem passes the check and the node then exits at its first signing pass.
-See [Delivery Status](/project/delivery-status/#fixed-on-main-not-yet-released).
+See [Delivery Status](/project/delivery-status/#fixed-in-040).
 
 ## 0.3.0 — 2026-12-16
 
@@ -569,7 +738,7 @@ and the archives and image carry no licence texts (fixed for the next
 release).
 
 Two defects in the software itself were recorded and open at this release.
-Both are fixed on `main` after 0.3.2; see [Unreleased](#unreleased).
+Both are fixed in [0.4.0](#040--2026-12-28).
 
 - **`key_rotation.check_interval_hours` does nothing.** The key is parsed and
   never read. The responder certificate is checked before startup and before

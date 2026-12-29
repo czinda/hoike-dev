@@ -22,7 +22,7 @@ the [migration contract](https://github.com/czinda/hoike/blob/main/docs/review-r
 Start by running the new binary against your existing configuration:
 
 ```sh
-hoike --version      # hoike 0.3.2
+hoike --version      # hoike %%release.version%%
 hoike check --config /etc/hoike/hoike.toml
 ```
 
@@ -30,7 +30,7 @@ hoike check --config /etc/hoike/hoike.toml
 
 > **0.3.1 (2026-12-17)** adds signature algorithms and a `[crypto]` policy, and it tightens two checks: a signing key that does not match `sig_alg`, and a `responder_cert` that does not certify the signing key, now fail the signing pass instead of producing unverifiable responses; a PKCS#11 signer is probed at startup and refuses to start if the token cannot serve the configuration. Run `hoike check` with the new build before moving a signer to it, and note that `hoike check` does not load file signing keys, so a file-key or policy problem only shows at the first signing pass. A 0.3.0 binary rejects a configuration containing `[crypto]`, so remove that section before backing out. Everything else on this page applies to 0.3.0, 0.3.1 and 0.3.2. See [Signature Algorithms and Crypto Policy](/deploy/crypto-policy/).
 
-> **0.3.2 (2026-12-17) is the current release.** It lets the seal key be
+> **0.3.2 (2026-12-17)** lets the seal key be
 > ML-DSA or RSA as well as P-256, and it loads ML-DSA signing keys in the
 > encoding OpenSSL writes. A deployment that keeps a P-256 seal under the
 > `compatibility` or `enterprise` policy has nothing to do. Three cases need
@@ -54,6 +54,37 @@ hoike check --config /etc/hoike/hoike.toml
 > contains `seal_alg`, cannot load an ML-DSA or RSA seal key, and does not
 > admit a bundle sealed with either. Red Hat Enterprise Linux is supported
 > from RHEL 10; see [Release Artifacts](/project/release-artifacts/).
+
+> **0.4.0 (2026-12-28) is the current release.** Every new feature in it is
+> off until configured, and a 0.4.0 signer with the new settings off writes
+> bundles that 0.3.2 edges read as before. Upgrading from 0.3.2 needs this:
+>
+> - **Run the new binary's `hoike check` on every node first.** Four things
+>   0.3.2 accepted now stop a node or a script, each with an error that
+>   names the fix: a `server.mode` that is not exactly `edge`, `signer` or
+>   `combined`; `issuer_name_hash` or `issuer_key_hash` under `[[ca]]`
+>   (delete the lines, they were never read);
+>   `key_rotation.check_interval_hours = 0`; and, for `hoike sign`, a line in
+>   `--good-serials` that is not a serial.
+> - **A supervisor that relied on a combined node exiting** when its first
+>   signing pass failed must watch
+>   `hoike_signer_generation_failures_total` instead. The node now keeps
+>   serving the generation on disk.
+> - **A signer with a `dogtag-sync` source re-reads the whole directory
+>   once**, which replaces the revocation times and reasons earlier releases
+>   stored wrongly. Plan for one full read for each CA.
+> - **Upgrade every edge before switching on `chain_generations`.** An edge
+>   on 0.3.2 refuses every chained generation after one it missed. An edge
+>   on 0.3.2 also applies no delta and pulls no bundle.
+> - **Edges reachable by untrusted clients should be upgraded for the
+>   security fix**: on 0.3.0 to 0.3.2 a client can grow a node's memory
+>   through a metric label
+>   ([Release Notes](/project/release-notes/#security)).
+>
+> Backing out: a 0.3.2 binary rejects a configuration that contains any 0.4.0
+> setting, so remove them first; and an audit file's chain is only extended
+> by 0.4.0. The full procedure is "0.3.2 → 0.4.0 and back" in
+> [Upgrading a deployment](/operate/runbook/upgrade/).
 
 ## Order and procedure
 
@@ -103,10 +134,13 @@ The systemd units, the RPM template and the compose example all use `/var/lib/ho
 
 ### Known issues to plan around
 
+These are open in 0.3.0, 0.3.1 and 0.3.2 and fixed in 0.4.0:
+
 - `key_rotation.check_interval_hours` is parsed and ignored; the certificate is checked every `batch_interval`.
 - A revoked serial repeated in `hoike sign --good-serials` with different zero-padding produces a bundle that is rejected at load. Run `hoike check` on a bundle before it leaves the signer.
+- A mistyped `server.mode` is accepted and the node never signs, and `hoike check` does not load file signing keys.
 
-Both are fixed on `main`, not yet released, along with an unvalidated `server.mode` and a `hoike check` that did not load file signing keys. The next release therefore refuses four things 0.3.2 accepts: a mistyped or capitalised `server.mode`, a line in `--good-serials` that is not a hexadecimal serial, `check_interval_hours = 0`, and `issuer_name_hash` or `issuer_key_hash` under `[[ca]]` (see [Configuration changes](#configuration-changes)). Fix those in your configuration and scripts before the next upgrade. See [Release Notes](/project/release-notes/#unreleased).
+See [Release Notes](/project/release-notes/#040--2026-12-28).
 
 ## The issuance mirror
 
@@ -131,7 +165,7 @@ Every configuration table parses with `deny_unknown_fields`. Unknown keys — ty
 | `seal_key` + `seal_cert` pair required for production signing | Every signer/combined CA with `signing_key.type = "file"` or `"pkcs11"` must configure both keys. Exactly one of the two is an error, and so is reusing the OCSP signing key as the seal key. See [Signer Mode](/deploy/signer/). |
 | `forward_to` must be HTTPS | An `http://` target fails startup and `hoike check` unless `forward_insecure = true` is set explicitly (lab use only). |
 | CRL sources require `issuer_cert` | See [CRL sources](#crl-sources) below. |
-| `issuer_name_hash` / `issuer_key_hash` under `[[ca]]` are refused (**on `main`, not yet released**) | Delete both keys now; 0.3.2 and earlier ignore them, so removing them changes nothing. The next release fails to load a configuration that sets either. Routing comes from the admitted bundle's manifest; restriction is `[[storage.seal_authorizations]]`. |
+| `issuer_name_hash` / `issuer_key_hash` under `[[ca]]` are refused (**from 0.4.0**) | Delete both keys; 0.3.2 and earlier ignore them, so removing them changes nothing. 0.4.0 fails to load a configuration that sets either. Routing comes from the admitted bundle's manifest; restriction is `[[storage.seal_authorizations]]`. |
 
 ## State changes
 
@@ -207,7 +241,7 @@ ahu apply base.ahu delta.ahu -o merged.ahu \
 
 ## 0.1.x and supported versions
 
-0.3.x is the current release line; 0.1.x is unsupported. See the repository's [security policy](https://github.com/czinda/hoike/blob/main/SECURITY.md) for the supported versions and how to report a vulnerability. 0.3 still reads material produced by 0.1 and 0.2:
+0.4.x is the current release line; 0.1.x is unsupported. See the repository's [security policy](https://github.com/czinda/hoike/blob/main/SECURITY.md) for the supported versions and how to report a vulnerability. 0.3 still reads material produced by 0.1 and 0.2:
 
 - 0.1 bundles load under the same admission rules — the ahu 0.1 wire profile is unchanged.
 - Legacy cookie-only sync state is ignored; the dogtag-sync source runs one full directory refresh after the upgrade.

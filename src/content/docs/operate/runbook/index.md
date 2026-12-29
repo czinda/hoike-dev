@@ -11,17 +11,15 @@ Companion pages:
 
 - [Deployment Packaging](/deploy/packaging/) — the shipped systemd units, RPM
   spec, compose example and container image, with install commands.
-- [Monitoring and Alerting](/operate/monitoring/) — every metric, the 17 shipped
+- [Monitoring and Alerting](/operate/monitoring/) — every metric, the 30 shipped
   alerts and the Grafana dashboard.
 - [Configuration Reference](/reference/configuration/) — every configuration key.
 - [Release Artifacts](/project/release-artifacts/) — which archive or image to
   install on which host.
 
-This runbook tracks `docs/operations.md` in the hoike repository. Every command
-in it was exercised against the 0.3.0 binaries, and the 0.3.1 material in [Upgrading a deployment](/operate/runbook/upgrade/)
-and [Key and certificate rotation](/operate/runbook/rotation/) against a build of `main`. Where a number
-is measured, the measurement conditions are stated; where something is
-untested, it says so.
+This runbook is `docs/operations.md` from the hoike repository at 0.4.0,
+split into pages. Where a number is measured, the measurement conditions are
+stated; where something is untested, it says so.
 
 ## In this runbook
 
@@ -41,22 +39,38 @@ untested, it says so.
 
 ## Not covered here
 
-- **Live 389 DS, HSM and power-loss qualification.** Feature-enabled tests
-  exercise the code paths; they do not establish qualification against real
-  directory servers, real HSMs, or sudden power loss.
-- **SQL mirror TLS.** The PostgreSQL and MariaDB mirror backends connect
-  cleartext (with a loud warning and an explicit `sslmode=disable` /
-  `ssl-mode=DISABLED` opt-out) or fail with a connector-not-implemented error.
-  Use a TLS tunnel or a host-local socket until the rustls connector lands.
+- **HSM qualification.** Feature-enabled tests exercise the code paths; they
+  do not establish qualification against real HSMs.
+- **Power loss on real storage.** Installation is tested against process
+  death at every step and against every state a power cut could leave under
+  a strict durability model ([`docs/qualification/durability.md`](https://github.com/czinda/hoike/blob/v0.4.0/docs/qualification/durability.md)). No test
+  uses a real block layer, and none can detect a drive or controller that
+  acknowledges a flush it did not perform — put the state directory on
+  storage with power-loss protection. The SQL mirror and the signer's own
+  write path are not covered.
+- **A Dogtag CA's own directory.** The change feeds run against 389 DS 2.5
+  and 3.1 on records the tests write in Dogtag's form
+  ([`docs/qualification/389ds.md`](https://github.com/czinda/hoike/blob/v0.4.0/docs/qualification/389ds.md)). No run has used a directory populated by a
+  Dogtag CA, or more than 2,500 records.
+- **SQL mirror TLS beyond the tested servers.** The PostgreSQL and MariaDB
+  mirror connections verify the server against `mirror_tls_ca` (README, "SQL
+  backend TLS posture"; [`docs/qualification/sql-mirrors.md`](https://github.com/czinda/hoike/blob/v0.4.0/docs/qualification/sql-mirrors.md) for what was run).
+  Managed and clustered databases, servers limited to TLS 1.1 or older, and
+  certificate revocation checking are not covered, and the MariaDB client
+  also trusts the public web roots.
 - **RHEL package qualification.** Red Hat Enterprise Linux is supported from
   RHEL 10; RHEL 9 is not a supported platform. `deploy/rpm/hoike.spec` is a
-  reference spec that has not yet been built or installed on a RHEL 10 host.
-  The `-gnu` release archives need glibc 2.38: they start on RHEL 10
-  (measured on AlmaLinux 10) and not on RHEL 9 — see
-  [Release Artifacts](/project/release-artifacts/).
+  reference spec; `deploy/README.md` records that it has not yet been built or
+  installed on a RHEL 10 host.
 - **General PKIX path building.** Seal admission supports exact certificate
   pins or a bounded direct-issued CA profile, not arbitrary intermediate
   chains or policy processing.
-- **Delta bundle installation.** The default `ahu apply` output is an
-  unsigned intermediate. Authenticate the inputs and re-seal with a real
-  authorised seal before installing one.
+- **Delta bundle installation.** A delta written by a hoike signer names
+  the bundle it produces and installs as that bundle. For any other delta the
+  default `ahu apply` output is an unsigned intermediate: authenticate the
+  inputs and re-seal with a real authorised seal before installing one.
+- **Delta generations.** A running signer writes one for an urgent
+  revocation only; `hoike sign --config --delta-out` and `ahu delta` build
+  one by hand between any two generations. One generation back, and an
+  urgent one lives no longer than the generation it was built on. Run
+  between processes on one host with small bundles; no measurement at scale.

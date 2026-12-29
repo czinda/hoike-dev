@@ -53,5 +53,3 @@ Do **not** run `hoike init-state` as part of a recovery. It refuses a
 non-empty state directory precisely so that it cannot be used this way, and
 its own output says so: *"Existing state is never reset; to recover, restore
 marks and snapshots together."*
-
----

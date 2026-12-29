@@ -127,14 +127,29 @@ The batch model is inherent to hoike's architecture. The `batch_interval`
 should be set to accommodate the signing time for the full certificate
 population.
 
+Two 0.4.0 settings reduce that time. `[signer] sign_threads` signs a pass
+on several threads (default 1): on one laptop, in single runs with a
+software key, 100,000 ML-DSA-65 entries took 27.0 s on one thread (3,800
+signatures a second) and 5.0 s on eight (23,000 a second). With a PKCS#11
+key the token's session pool bounds the useful thread count, which was not
+measured. `incremental_signing` keeps the responses that still state the
+source's status and have half their validity left, and signs only the rest;
+it is tested in one process and not measured on a large CA or an HSM. See
+[Response Production](/evaluate/response-production/).
+
 ### 3. Delta distribution
 
-> **Not available in hoike today.** The ahu format defines delta bundles
-> and `ahu apply` materializes them, but no hoike signer generates one:
-> as of 0.3.0 every generation is a full bundle. The figures below are
-> what the format makes possible, not what a deployment gets. Size PQ
-> deployments for full-bundle transfer until delta generation ships
-> ([Delivery Status](/project/delivery-status/)).
+> **Since 0.4.0, in two cases, and off by default.** A signer with
+> `urgent_revocation = "delta"` signs only the newly revoked certificates on
+> an off-cycle pass and writes a delta beside the full bundle; and
+> `hoike sign --config --delta-out` or `ahu delta` builds the delta between
+> two generations. A delta between two whole generations signed at different
+> times is larger than the bundle, because they share no response: the
+> saving needs `incremental_signing` or an urgent delta pass. A scheduled
+> pass still writes and publishes a whole bundle, and a node's first bundle
+> is always a full one. Nothing here has run at scale or across hosts, so
+> the figures below are arithmetic on the format, not measurements. 0.3.2
+> and earlier generate no delta.
 
 For a stable certificate population, most entries do not change between
 generations. Delta bundles contain only the additions, modifications, and
@@ -148,8 +163,12 @@ removals since the base epoch.
 | Full bundle | ~47.7 GB | ~90.6 GB |
 | Delta (0.1% churn) | ~48 MB | ~91 MB |
 
-Delta distribution would reduce bandwidth by 1000x for stable populations.
-See [ahu Bundle Format -- Delta Bundles](/evaluate/ahu-format/#delta-bundles)
+A delta that carries only changed statuses, which is what an urgent delta
+pass produces, would reduce bandwidth by 1000x for such a population. A
+delta between two scheduled passes with `incremental_signing` also carries
+every response that pass renewed: one twelfth of the CA for an hourly pass
+with the default 24-hour validity. See
+[ahu Bundle Format -- Delta Bundles](/evaluate/ahu-format/#delta-bundles)
 for the delta format specification.
 
 ## FIPS 204 compliance notes
@@ -170,8 +189,10 @@ PKCS#11 backends for key operations.
 
 ## Interoperability testing
 
-Since 0.3.2, two independent implementations check hoike's
-ML-DSA on every pull request, in the repository's `pqc` CI job:
+Since 0.3.2 OpenSSL and a PKCS#11 token check hoike's ML-DSA on every pull
+request, in the repository's `pqc` CI job, and 0.4.0 adds three more
+verifiers. This records test evidence. It is not a conformance or
+validation claim.
 
 - **OpenSSL 3.5.** OpenSSL generates ML-DSA-44, -65 and -87 keys and
   certificates; hoike signs with them; `openssl ocsp` verifies every
@@ -182,9 +203,59 @@ ML-DSA on every pull request, in the repository's `pqc` CI job:
   hardware HSM uses: mechanism discovery, the startup probe, batch signing,
   live nonce signing and `[crypto]` policy. OpenSSL verifies the results.
 
+- **Bouncy Castle 1.87** on JDK 21 (*0.4.0*). Bouncy Castle issues an ML-DSA
+  CA, a delegated OCSP responder certificate, a subscriber certificate and a
+  CRL revoking one serial. hoike verifies the certificates, authenticates
+  the CRL and refuses it with one signature bit changed, and signs with the
+  responder key file exactly as Bouncy Castle wrote it. Bouncy Castle then
+  verifies hoike's batch and live nonce responses.
+- **The Go standard library** (`crypto/mldsa`, Go 1.27) (*0.4.0*) verifies
+  the same responses. Go has no ML-DSA in `crypto/x509` or
+  `golang.org/x/crypto/ocsp`, so the response is parsed by code in hoike's
+  repository, not Go's.
+- **Python `cryptography` 51** (*0.4.0*) verifies the same responses. It
+  parses certificates and OCSP in its own code but performs ML-DSA with the
+  OpenSSL it bundles, so it is a second parser and a newer OpenSSL, not a
+  third ML-DSA implementation.
+
+Every result is at ML-DSA-44, -65 and -87. "Verifies" means the peer
+accepted hoike's batch and live nonce responses and refused the same
+response with one bit changed in the signed data, with one bit changed in
+the signature, and when presented under a different CA.
+
+| Peer | Version tested | Issues keys, certificates, CRLs hoike consumes | Verifies hoike's responses | Verifies hoike's seals |
+|------|----------------|:---:|:---:|:---:|
+| OpenSSL | 3.5 (CI) | yes | yes | yes (`openssl cms`) |
+| Bouncy Castle (Java) | 1.87 on JDK 21 | yes | yes | not tested |
+| Go standard library (`crypto/mldsa`) | 1.27.0 | not tested | yes | not tested |
+| Python `cryptography` | 51.0.1 | not tested | yes | not tested |
+| Kryoptic (PKCS#11 token) | 1.5.5 | signs for hoike on the token | — | — |
+| NSS, GnuTLS, wolfSSL | — | not tested | not tested | not tested |
+| Dogtag / RHCS with an ML-DSA CA | — | not tested | not tested | not tested |
+| A hardware HSM with ML-DSA | — | not tested | — | — |
+
 The first run of the OpenSSL test found the key-file defect described under
-[ML-DSA key files](#ml-dsa-key-files). Not tested: a vendor HSM with ML-DSA,
-and any relying party other than OpenSSL.
+[ML-DSA key files](#ml-dsa-key-files). The 0.4.0 round found no defect;
+Bouncy Castle 1.87 writes the same `both` encoding, and hoike loads it.
+
+Not tested:
+
+- **NSS and GnuTLS**, wolfSSL, and any Windows or Apple verifier.
+- **Dogtag or RHCS issuing with an ML-DSA CA key.** The CA hoike is built to
+  sit beside has not been tried with ML-DSA in these tests.
+- **A hardware HSM with ML-DSA.** Kryoptic is a software token.
+- **Clients over HTTP.** The verifiers read response files; no ML-DSA client
+  has queried a running hoike, and `PreferredSignatureAlgorithms`
+  negotiation is exercised only by hoike's own client. The
+  [client matrix](/evaluate/client-interop/) is classical algorithms only.
+- **Seals** beyond OpenSSL: no other CMS implementation has verified an
+  ML-DSA seal.
+- Issuance by Go or Python.
+- The size of ML-DSA responses (about 9 kB with a delegated ML-DSA-65
+  certificate embedded) against GET length limits in clients and proxies.
+
+The method and the peer programs are in
+[`docs/qualification/pqc-verifiers.md`](https://github.com/czinda/hoike/blob/main/docs/qualification/pqc-verifiers.md).
 
 ## End-to-end PQC testing
 
@@ -205,7 +276,7 @@ FIPS 140-3 validation targeted for Q2 2027.
 | CNSA 2.0 compliance | ML-DSA-65 or ML-DSA-87 | NSA CNSA 2.0 requires NIST Level 3+ |
 | Hybrid transition | ECDSA P-256 + ML-DSA-65 (dual-algorithm) | Supported via `--dual-alg` — one bundle, both algorithms |
 | PQ-only, size-constrained | ML-DSA-44 with CA-direct | Smallest PQ option |
-| Maximum security | ML-DSA-87 with CA-direct | Full PQ security; CA-direct is the size mitigation available today (deltas are not generated yet) |
+| Maximum security | ML-DSA-87 with CA-direct | Full PQ security; CA-direct reduces the size of each response. Since 0.4.0 `incremental_signing` and delta generations reduce what is signed and what is moved between passes; neither has run at scale |
 
 ## Dual-algorithm bundles
 
@@ -296,7 +367,9 @@ cargo test -p hoike-sign -- ml_dsa
 ```
 
 The OpenSSL and Kryoptic tests among them need OpenSSL 3.5 and the Kryoptic
-module, and skip without them; see
+module; the Bouncy Castle, Go and Python tests need the Bouncy Castle jars
+(`tests/pqc/bc/fetch.sh`), Go 1.27 and a `cryptography` with ML-DSA. Each
+skips without its peer, and CI turns a skip into a failure; see
 [Testing](/project/testing/#tests-that-need-outside-software).
 
 These tests cover:

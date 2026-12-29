@@ -17,7 +17,9 @@ several consequences:
 - **Responses are valid for a window.** Each response has a `thisUpdate`
   and `nextUpdate` defining its validity period.
 - **Revocation propagation has latency.** A revoked certificate is not
-  reflected in OCSP responses until the next batch run.
+  reflected in OCSP responses until the next batch run, or the off-cycle
+  pass `urgent_revocation` triggers. Since 0.4.0 each node measures it:
+  see [Monitoring](/operate/monitoring/#how-long-a-revocation-takes-to-arrive).
 
 ### Batch parameters
 
@@ -52,6 +54,110 @@ gantt
     Response C (jitter +42m)    :active, 01:42, 24h
 ```
 
+A signing pass runs `batch_interval` seconds after the previous one. In
+0.3.2 and earlier the interval was rounded up to a multiple of the
+300-second urgent poll when `urgent_revocation` was on.
+
+### Incremental signing
+
+By default every scheduled and on-demand pass signs a response for every
+certificate. Since 0.4.0, with `incremental_signing = true` on a `[[ca]]`
+(off by default), a pass keeps the responses of the generation the signer
+holds and signs only the rest.
+
+A certificate's responses are **kept** when the current generation has one
+for every form the certificate is served in, each says exactly what the
+source says now (good, or revoked at the same time for the same reason),
+and each has at least half of a new response's validity left. Everything
+else is **signed**: a status that changed, a certificate the generation
+does not have, a response in the second half of its validity. A certificate
+the source no longer lists is dropped. The result is an ordinary full bundle
+under a new epoch, and nothing on an edge changes.
+
+So that the work does not arrive all at once half a validity after a whole
+pass, each pass also signs the oldest responses it would otherwise keep, up
+to the share that renews everything once per half validity: with the
+default `batch_interval` and `validity_secs`, one twelfth of the CA per
+hourly pass.
+
+What it costs and what it does not do:
+
+- **Outage tolerance is about half the validity, not all of it.** A
+  generation always has at least half of `validity_secs` ahead of it, and no
+  more is promised: with the defaults edges go on answering for at least
+  about 12 hours after the signer stops, where whole passes give about 24.
+- `batch_interval` must be under half of `validity_secs`; the configuration
+  is refused otherwise.
+- The signer signs a **whole** generation when it holds none of its own to
+  build on, when that one was signed by another key, responder certificate
+  or algorithm, when a signer has just taken the lease, and when nothing
+  would be kept.
+- The source is still read in full and the whole bundle is still written:
+  this saves signatures, which is HSM time, not I/O.
+- Kept responses were checked against the source's current statuses, not
+  re-verified one by one against the signing key.
+
+`hoike_signer_certificates_total{ca,how}` counts certificates `signed` and
+`kept`. Tested in one process with a list standing for the CA; not measured
+on a large CA or an HSM.
+
+### Delta generations for urgent revocation
+
+Since 0.4.0, with `urgent_revocation = "delta"` on a `[[ca]]` (off by
+default), a signer that sees a new revocation between scheduled passes signs
+**only the newly revoked certificates**, keeps every other response of the
+generation it holds, and publishes the result twice: as an ordinary sealed
+full bundle at the next epoch (`<label>.ahu`), and as a delta from the
+previous generation (`<label>.delta.ahu` beside it). `urgent_revocation =
+true` (or `"full"`) still signs a whole generation; `false` turns the check
+off.
+
+The delta is a way to *carry* the new bundle, not something a node serves.
+A node that holds the previous generation rebuilds the new bundle from the
+two, byte for byte the file the signer wrote or the attempt fails, and
+admits it like any other bundle. There is no second trust rule. See
+[ahu Bundle Format](/evaluate/ahu-format/#deltas-that-name-their-target).
+
+What a delta generation is not:
+
+- Its kept responses are not re-signed, so it **expires when the generation
+  it was built on does**. The next scheduled pass renews them.
+- It does not drop a certificate the CRL has since released from hold. The
+  next scheduled pass does.
+- It is `partial` if the generation before it was.
+- A delta applies only to the generation immediately before it. A node that
+  holds anything else ignores it and needs the full bundle, which is always
+  published alongside. A node on 0.3.2 applies no delta.
+
+The signer falls back to a whole generation when it holds no generation of
+its own to build on, when that one has under five minutes left, or when the
+responder certificate or algorithm changed. Nothing here has run at scale or
+across hosts.
+
+### Parallel signing
+
+Each response is signed on its own, so since 0.4.0 `[signer] sign_threads`
+splits a pass across several threads (default 1), for scheduled, on-demand
+and delta passes. The bundle does not depend on the thread count: with a
+deterministic signature (ECDSA, RFC 6979) the index and data sections are
+byte-identical at any count, which a test asserts. With a PKCS#11 key the
+token's session pool (`session_pool_size`) bounds the useful count; that is
+not measured.
+
+One million ECDSA P-256 entries, software key, on one laptop:
+
+| Threads | Pass | Signatures/s |
+|---------|------|--------------|
+| 1 | 47.2 s | 22,700 |
+| 4 | 14.9 s | 85,500 |
+| 8 | 10.0 s | 143,100 |
+
+These are single runs on a 12-core laptop with other processes running, not
+capacity figures for a server; nothing was run on Linux or with an HSM. On
+one thread signing is about 93 % of a pass and the mirror read 2 to 3 %.
+Method and limits:
+[`docs/performance.md`](https://github.com/czinda/hoike/blob/main/docs/performance.md).
+
 ### Epoch management
 
 Each batch run increments the epoch. The epoch is a monotonically
@@ -59,10 +165,15 @@ increasing integer that:
 
 1. Uniquely identifies a generation of the working set
 2. Enables anti-rollback checks at the edge
-3. Links to the parent generation via `prev_manifest_digest`
+3. Links to the parent generation via `prev_manifest_digest`, when
+   `signer.chain_generations = true` (0.4.0, off by default; see
+   [Anti-Rollback Protection](/operate/anti-rollback/#chained-generations))
 
 The signer must persist the current epoch across restarts. Reusing an
-epoch is a fatal error.
+epoch is a fatal error. With a signer lease (`[signer.lease]`, 0.4.0) the
+shared database hands out every epoch and clears every sealed bundle for
+publication, to the current holder only, so one epoch has at most one
+published generation.
 
 ### Live signing and the signed unknown
 
@@ -83,8 +194,16 @@ RFC 6960 `certStatus: unknown` response on demand. Three conditions must
 hold:
 
 1. The live path -- signer or combined mode (an edge forwards instead)
-2. An `authoritative-complete` scope for the CA
+2. An `authoritative-complete` scope for the CA. Since 0.4.0 the
+   configuration and the manifest of the generation being served must both
+   say so
 3. A nonce in the request
+
+Since 0.4.0 the generation must also be inside its validity window: outside
+it the answer is `tryLater`, and a signed `unknown` never outlives the
+generation's `nextUpdate`. A live `unknown` that cannot be signed is
+answered `internalError`. See
+[Request Path](/evaluate/request-path/#miss-signed-unknown-or-unauthorized).
 
 A keyless edge with `nonce_policy = "forward"` forwards these no-entry
 nonce requests to the scope's `forward_to` signer, which synthesizes the
@@ -192,6 +311,13 @@ The signer produces four types of status:
 The certificate is known and not revoked. The signer has the serial number
 in its good-serials list and it does not appear as revoked in the CRL.
 
+Since 0.4.0 one serial is one entry however it is written: `0A`, `000A`,
+`0x0a` and `00:0a` are the same serial in a CRL and in `--good-serials`,
+and a serial in both is signed once, as revoked. A line in `--good-serials`
+that is not a serial stops `hoike sign` with the file and line number, and
+nothing is written; 0.3.2 and earlier skipped it with a warning, which left
+that certificate answering `unauthorized`.
+
 ```
 certStatus: good
 ```
@@ -239,6 +365,8 @@ error the correct answer. Second, a serial with no entry in the loaded
 bundle: a partial scope cannot prove anything about a serial it cannot see,
 and a pre-signed bundle cannot answer a nonce, so the responder refuses to
 assert and returns the unsigned error rather than fabricating a `good`.
+Since 0.4.0 that includes a generation the signer downgraded to `partial`,
+on every node that admits it, whatever the node's configuration says.
 
 ```
 OCSPResponse.responseStatus: unauthorized (6)
@@ -314,12 +442,14 @@ affects individual response size, bundle size, and network bandwidth:
    This does not reduce per-response size but reduces the signing workload
    and allows the signer to operate within HSM throughput constraints.
 
-3. **Delta distribution** *(format-level; not produced by hoike today)*.
-   Instead of distributing a full bundle every batch interval, distribute
-   only the changes. The ahu format defines deltas and `ahu apply`
-   materializes them, but no hoike signer path generates one: every
-   generation is a full bundle. See
-   [ahu Bundle Format](/evaluate/ahu-format/#delta-bundles) and
-   [Delivery Status](/project/delivery-status/).
+3. **Delta distribution** *(0.4.0, off by default)*. Instead of moving a
+   full bundle, move only the changes. A signer writes a delta on an urgent
+   pass with `urgent_revocation = "delta"`, and `hoike sign --config
+   --delta-out` or `ahu delta` builds one between any two generations. The
+   delta is small only if most responses are the same in both bundles,
+   which takes `incremental_signing` or an urgent delta pass: two whole
+   generations signed at different times share no response, and their delta
+   is larger than the bundle. Not run at scale. See
+   [ahu Bundle Format](/evaluate/ahu-format/#delta-bundles).
 
 For a detailed analysis, see [Post-Quantum Readiness](/evaluate/post-quantum/).

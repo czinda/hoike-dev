@@ -81,6 +81,25 @@ the edge returns `unauthorized`. It does not attempt to sign or return
 CA configured with `nonce_policy = "forward"`, where nonce-bearing requests
 are relayed to the signer; see [Nonce Policies](/deploy/nonce-policies/).)
 
+What a node answers for a serial its bundle does not hold follows the
+generation it is serving, not the configuration alone: a scope is
+`authoritative-complete` only when the CA's configured `completeness` and the
+admitted bundle's manifest both say so. In 0.3.2 and earlier the configured
+value alone decided.
+
+A CertID is matched whether or not its digest algorithm carries a NULL
+parameter: both forms find the same entry, for SHA-1 and the SHA-2 family.
+In 0.3.2 and earlier a request in the other form missed the entry
+([#60](https://github.com/czinda/hoike/issues/60)).
+
+`server.multi_certid` (0.4.0) decides what happens to a request with more than
+one `CertID`: `"first"` (the default, and the behaviour of earlier releases)
+answers for the first and ignores the rest; `"reject"` answers
+`malformedRequest`. Either way the request is counted in
+`hoike_requests_multi_certid_total{ca,handling}` and logged at most once
+every ten seconds. One `CertID` per request is the RFC 9919 profile and the
+documented design.
+
 If two loaded scopes both match one CertID — a re-keyed or cross-signed CA
 configured twice — the edge answers from the first by configuration order,
 logs a `routing_collision` audit event and increments
@@ -88,15 +107,17 @@ logs a `routing_collision` audit event and increments
 
 ## Bundle Acquisition
 
-**Getting a bundle from the signer to an edge is your job.** hoike produces
-`<label>.ahu` on the signer and admits it on the edge; it does not move the
-file. Pick the transport that suits the deployment.
+**Getting a bundle from the signer to an edge is your job unless you switch
+on pull-on-announce.** hoike produces `<label>.ahu` on the signer and admits
+it on the edge; by default it does not move the file. Pick the transport that
+suits the deployment.
 
-> **Gossip does not distribute bundles.** A generation announcement is recorded
-> in the fleet view ([Gossip Configuration](/deploy/gossip/)) and nothing more —
-> automatic pull-on-announce is described in the design and is not
-> implemented. Gossip tells you an edge is behind; it does not bring it up to
-> date.
+> **By default gossip does not distribute bundles.** A generation announcement
+> is recorded in the fleet view ([Gossip Configuration](/deploy/gossip/)) and
+> nothing more. Since 0.4.0 an edge can fetch the generations its peers
+> announce — see [Pull-on-announce](#pull-on-announce) below. It is off until
+> configured, and an edge's first bundle still arrives by file or
+> `hoike import`.
 
 Whatever the transport, two rules apply:
 
@@ -128,7 +149,69 @@ publishes it — an artifact store, an object bucket, the signer host itself:
 
 Set the copy interval well inside the
 [signer outage budget](/operate/runbook/outage-budget/).
-There is no HTTP endpoint on the signer that serves bundles.
+A signer serves its bundles over HTTP only with `server.publish_bundles = true`
+(below); otherwise there is no such endpoint.
+
+### Pull-on-announce
+
+New in 0.4.0 and off by default. With `[gossip.pull] enabled = true` an edge
+fetches an announced generation that is newer than the one it holds, from a
+peer that publishes its bundles, and installs it with the admission
+`hoike import` performs — seal trust, scope authorization, rollback and
+continuity:
+
+```toml
+[gossip.pull]
+enabled          = true
+allowed_hosts    = ["signer-1.example", "ocsp-2.example"]   # required
+max_bundle_bytes = 268435456                                # required, no default
+```
+
+An edge that should hand bundles on sets `server.publish_bundles = true` and
+`gossip.advertise_bundle_url`. Things to know on the edge:
+
+- **The first bundle is still yours to deliver.** An edge with no bundle does
+  not start.
+- **Give the pulling edge a writable `bundle_dir`.** The installation is
+  committed to the state directory first and then written to
+  `bundle_dir/<label>.ahu`; on a read-only bundle volume the edge still serves
+  the new generation and, after a restart, recovers it from the state
+  directory.
+- **Stop the file delivery, or leave it — not half of it.** The directory
+  poll keeps running, and a file job that delivers an *older* bundle after a
+  newer one was pulled is refused as a rollback.
+- **Memory.** One download at a time, held in memory: budget
+  `max_bundle_bytes` on top of the serving footprint, and the same per
+  concurrent transfer (at most 8) on an edge that publishes.
+- **An edge on 0.3.2 pulls no bundle** and needs each full bundle delivered
+  as a file.
+
+Upstream tested this between processes on one host over `http://`; the TLS
+fetch and a real network are not tested. Settings and limits are in
+[Gossip Configuration](/deploy/gossip/#pulling-bundles-over-gossip); the
+[runbook](/operate/runbook/steady-state/#pulling-bundles-over-gossip) has the
+procedure.
+
+### Delta files
+
+A signer with `urgent_revocation = "delta"` (0.4.0, off by default) writes
+`<label>.delta.ahu` beside each off-cycle bundle. An edge never serves a
+delta: one that holds the delta's base generation rebuilds the signer's full
+bundle from it — byte for byte, or the attempt fails — and admits that bundle
+like any other. Nothing changes in the edge's configuration.
+
+- Copied into `bundle_dir`, `<label>.delta.ahu` is picked up by the reload
+  poll. With pull on, an edge that holds the base fetches the delta in place
+  of the full bundle and falls back to the full bundle if that fails.
+- If the edge does not hold the delta's base the file is ignored: copy the
+  full bundle, which the signer always writes alongside.
+- `hoike_bundle_delta_total{ca,result}` and the `bundle_delta_applied` /
+  `bundle_delta_rejected` audit events say what was done with each delta.
+  `rejected` is the only result that points at a fault.
+- An edge on 0.3.2 applies no delta.
+
+See [Signer Mode](/deploy/signer/#delta-generations) for what a delta
+generation is and is not.
 
 ### Offline import
 
@@ -160,8 +243,12 @@ restart to pick up new bundles:
   fails, the previous generation keeps serving. A bad bundle never takes the
   edge down.
 
-Each poll re-reads and re-verifies the whole bundle, seal included — about
-100 ms of CPU for a 25 MB bundle. Raise the interval for very large bundles.
+The poll loads a bundle only when its file changed: it compares the file's
+size, modification time, device and inode first. Bundles are published by
+rename, so a new generation is always seen, and a failed load is still
+retried every poll. In 0.3.2 and earlier each poll re-read and re-verified
+the whole bundle, seal included — about 100 ms of CPU for a 25 MB bundle —
+whether or not anything had been published.
 For an immediate pickup instead of waiting out the poll, call
 `POST /api/admin/bundles/reload` (minimum role Operator).
 
@@ -191,12 +278,37 @@ holds no secret. This makes horizontal scaling straightforward:
 - **Add more edges.** Every edge serves the same bundles and returns byte-identical
   responses for the same CertID.
 - **No coordination required.** Edges do not need to talk to each other (gossip is
-  optional and gives fleet visibility only — it routes no requests and moves
-  no bundles).
+  optional and gives fleet visibility — it routes no requests, and moves
+  bundles only where pull-on-announce is configured).
 - **One state directory per edge.** Never share `state_db` between hosts; the
   writer lock only excludes writers on a single host.
 - **No sticky sessions.** Any edge can serve any request. Load balancers need no
   session affinity.
+
+### Health Probes
+
+New in 0.4.0. An edge past its bundle's `nextUpdate` keeps answering OCSP,
+with responses clients reject as stale. `server.health_listen` opens a
+plain-HTTP listener, in every build and with no authentication, that lets a
+load balancer route around such a node:
+
+```toml
+[server]
+health_listen = "0.0.0.0:2563"
+```
+
+| Route | 200 means | Otherwise |
+|---|---|---|
+| `GET /healthz` | The process is serving HTTP. | No answer. |
+| `GET /readyz` | Every configured CA has a bundle loaded and the clock is inside its validity window. | 503, with the reason for each CA (`expired`, `not_yet_valid` or `no_bundle`). |
+
+The same routes are on `metrics_listen`. They are never on the OCSP port,
+where every path is an OCSP request. Readiness does not say the bundle is the
+*newest* one: an edge serving a valid generation that the fleet has moved
+past is ready. Do not point a liveness probe at `/readyz` — restarting an
+edge does not give it a fresh bundle. The
+[runbook](/operate/runbook/steady-state/#health-probes) has the Kubernetes
+probes.
 
 ### Anycast Deployment
 
@@ -268,7 +380,7 @@ edge memory assuming mmap semantics: the full bundle payload is resident.
 ## Operational Monitoring
 
 Enable the metrics listener (`server.metrics_listen`) and watch these on every
-edge. [Monitoring and Alerting](/operate/monitoring/) has the full catalog and the 17
+edge. [Monitoring and Alerting](/operate/monitoring/) has the full catalog and the 30
 shipped alert rules.
 
 | Metric | Alert condition | Meaning |
@@ -278,6 +390,12 @@ shipped alert rules.
 | `hoike_requests_total{status="unauthorized"}` | Over half of a CA's answers | Clients are asking about certificates the edge has no entry for — a missing bundle, a CRL-only scope with no good serials, or the wrong responder |
 | `hoike_request_duration_seconds` | p99 above 100 ms | Lookup is normally about a millisecond; high latency suggests memory pressure or a reload of a very large bundle |
 | `hoike_routing_collisions_total` | Any increase | Two configured scopes answer for the same CertID |
+| `hoike_bundle_pull_total{result}` | Every pull failing (the shipped rule uses 30 minutes); `result="fork"` is critical | Only with pull-on-announce. The edge serves what it holds. |
+
+On an edge that forwards nonce requests, `hoike_requests_total{status}` says
+what the client was sent: `forwarded` only when the upstream's answer was
+relayed, `tryLater` or `internalError` when the edge answered in the
+upstream's place. In 0.3.2 and earlier all three were counted as `forwarded`.
 
 ## Example: Full Edge Configuration
 
@@ -288,13 +406,14 @@ listen      = "0.0.0.0:2560"
 max_request = 8192
 
 metrics_listen = "127.0.0.1:2561"   # needs a build with the `metrics` feature
+health_listen  = "0.0.0.0:2563"     # /healthz and /readyz for a load balancer; no feature needed
 
 [storage]
 bundle_dir       = "/var/lib/hoike/bundles"
 state_db         = "/var/lib/hoike/state"
 seal_signer_pins = ["/etc/hoike/seal-cert.pem"]
 
-# Optional: fleet visibility. Does not distribute bundles.
+# Optional: fleet visibility. Distributes bundles only with [gossip.pull].
 [gossip]
 enabled      = true
 bind         = "0.0.0.0:7946"
