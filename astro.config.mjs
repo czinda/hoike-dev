@@ -16,6 +16,12 @@ export default defineConfig({
   site: 'https://hoike.dev',
   outDir: './deploy',
   trailingSlash: 'always',
+  // The landing page and the 404 page are not documentation pages, so an
+  // archive has no copy of them; the version picker on those two pages links
+  // to these addresses.
+  redirects: Object.fromEntries(
+    archived.flatMap((slug) => [`/${slug}/`, `/${slug}/404/`].map((from) => [from, `/${slug}/evaluate/what-is-hoike/`])),
+  ),
   markdown: { remarkPlugins: [remarkRelease, remarkMermaid] },
   integrations: [
     starlight({
