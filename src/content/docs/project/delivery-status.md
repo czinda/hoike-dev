@@ -21,8 +21,11 @@ and none has run across hosts or at scale. See
 [Release Notes](/project/release-notes/#040--2026-12-28).
 
 **Since 0.4.0, on `main`.** The seal key can be held on a PKCS#11 token
-([czinda/hoike#91](https://github.com/czinda/hoike/pull/91)). It is in no
-release yet.
+([czinda/hoike#91](https://github.com/czinda/hoike/pull/91)), and a review of
+0.4.0 found defects that are fixed there
+([czinda/hoike#93](https://github.com/czinda/hoike/pull/93)); the
+[release notes](/project/release-notes/#fixes-from-a-review-of-040) list them.
+Neither is in a release yet, so 0.4.0 has those defects.
 
 **0.3.2 (2026-12-17).** Bundle seals in ML-DSA and RSA, ML-DSA signing keys
 in OpenSSL's encoding, security headers on the management plane, and the
