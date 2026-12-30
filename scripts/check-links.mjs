@@ -25,7 +25,9 @@ const resolve = (path) => {
   const p = join(ROOT, decodeURIComponent(path));
   if (existsSync(p) && statSync(p).isFile()) return p;
   if (existsSync(join(p, 'index.html'))) return join(p, 'index.html');
-  if (existsSync(p + '.html')) return p + '.html';
+  // Cloudflare serves /name.html at /name, and sends /name/ there.
+  const bare = p.replace(/\/$/, '');
+  if (existsSync(bare + '.html')) return bare + '.html';
   return null;
 };
 
@@ -36,7 +38,8 @@ for (const file of files) {
   if (SKIP.test(rel)) continue;
   const html = readFileSync(file, 'utf8');
   const base = new URL('/' + rel.replace(/index\.html$/, ''), 'https://hoike.dev');
-  for (const [, href] of html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)) {
+  // Links, and the version picker's options, which navigate to their value.
+  for (const [, href] of html.matchAll(/<(?:a\s[^>]*?href|option\s[^>]*?value)="((?<=href=")[^"]+|\/[^"]*)"/g)) {
     const link = href.replace(/&amp;/g, '&');
     if (/^(https?:|mailto:|data:)/.test(link)) continue;
     const url = new URL(link, base);
