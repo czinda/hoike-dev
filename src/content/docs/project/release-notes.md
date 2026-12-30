@@ -15,7 +15,8 @@ separates what is built from what is qualified.
 
 ## On `main` since 0.4.0
 
-Merged after the `v0.4.0` tag, in no release yet. 0.4.0 does not have it.
+Merged after the `v0.4.0` tag, in no release yet. 0.4.0 has none of it, so
+the defects listed here are in 0.4.0 as released.
 
 - **The seal key on a PKCS#11 token**
   ([czinda/hoike#91](https://github.com/czinda/hoike/pull/91)).
@@ -25,6 +26,74 @@ Merged after the `v0.4.0` tag, in no release yet. 0.4.0 does not have it.
   as the token offers them, with no fallback when the token is unavailable.
   Tested against SoftHSM2 and Kryoptic, not a vendor HSM. In 0.4.0 the seal
   key is a file.
+
+### Fixes from a review of 0.4.0
+
+A code review of 0.4.0 in five areas
+([czinda/hoike#93](https://github.com/czinda/hoike/pull/93)). It found no
+way to have a forged or older bundle served, no wrong status from a signer
+whose source is right, and no way to have two generations cleared for one
+epoch under the signer lease. What it found, and what is fixed on `main`:
+
+- **Pulling bundles over gossip.** A peer holding a gossip identity could
+  have a node install one CA's bundle under another CA's label, and could
+  keep a node from pulling from the real signer. A pulled bundle must now be
+  of the announced producer, issuer key and epoch, and a failed fetch counts
+  against the node that announced it. The bundle route no longer holds
+  memory for clients that stop reading.
+- **Delta generations.** A delta carries no seal of its own, and a crafted
+  one could make a node allocate far more than the file's size and fail at
+  every start. A delta is now refused when its records claim more than it
+  holds, and its target's seal and epoch are checked before it is rebuilt.
+- **A generation committed but not served.** A node that could not write the
+  bundle file after installing a generation kept serving the one before and
+  did not try again. It now serves what it committed.
+- **Urgent revocations.** A certificate revoked during a scheduled pass,
+  during a failed pass, or while the signer was down lost its off-cycle
+  pass. Releases before 0.4.0 have this too.
+- **Dogtag feeds.** A failed probe of the directory made the syncrepl feed
+  remove every unchanged certificate from the mirror. The timestamp feed
+  never read a change that arrived stamped below its cursor; each sync now
+  reads five minutes back. No directory operation had a timeout.
+- **The audit file.** At start a node took up the file as it found it and
+  signed a checkpoint over it, so a file written again while the node was
+  stopped was signed for. The node now keeps its last record's number and
+  digest in the state directory and reports a mismatch. A start on a rotated
+  file no longer begins a new chain at record 1, and
+  `hoike audit verify` no longer passes a file with no records.
+- **The request listener.** Audit records for refused requests, POST bodies
+  and nonce work were unbounded. Refusals are recorded at most once in ten
+  seconds with a count, a body is cut at `max_request` and must arrive in
+  ten seconds, and each CA answers `tryLater` beyond 64 nonce requests at
+  once.
+- **More than one signer.** The lease was not renewed during a pass at
+  start, so a pass longer than the lease was discarded and a signer could
+  fail to publish at all. A stall was forgotten at restart and did not stop
+  the pass in hand, and a new lease holder could stall on the fleet's own
+  re-announcements. When one CA failed, the CAs signed before it were
+  written but not loaded or announced.
+
+New with these fixes: `signer.other_signers` names the nodes that may stall
+a signer set to `on_foreign_signer = "stall"`; `hoike audit verify
+--from-start`; the audit events `bundle_chain_skipped`,
+`bundle_served_from_snapshot`, `crl_cache_discarded` and
+`signer_generation_discarded`; the metrics
+`hoike_bundle_chain_skipped_total` and
+`hoike_signer_lease_unpublished_epochs_total`.
+
+Not changed, and still as in 0.4.0:
+
+- The Dogtag feed reads the directory in cleartext unless `tls` is set, and
+  `hoike check` only warns. Directory records are not signed.
+- Two `[[ca]]` blocks that name one bundle are answered under the first
+  block's settings.
+- A chained generation two or more epochs ahead is admitted without a check
+  of its ancestry. It is now counted and audited.
+- A CRL fetched over LDAP is held in memory whole before its size is
+  checked.
+
+The complete list is under Unreleased in
+[`CHANGELOG.md`](https://github.com/czinda/hoike/blob/main/CHANGELOG.md).
 
 ## 0.4.0 — 2026-12-28
 
